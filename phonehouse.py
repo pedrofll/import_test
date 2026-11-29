@@ -1057,38 +1057,161 @@ def fetch_ficha_producto(url: str, session: requests.Session, max_retries: int =
 # --------------------------
 # EXTRACCIÓN REMOTA COMPLETA
 # --------------------------
+# --------------------------
+# API VTEX (Intelligent Search): sustituye al scraping del DOM, que dejó de funcionar
+# con el rediseño de Phone House (2026).
+# --------------------------
+API_LISTADO = ("https://www.phonehouse.es/api/io/_v/api/intelligent-search/product_search/"
+               "category-1/telefonia/category-2/telefonia-movil/category-3/smartphones-nuevos")
+API_POR_PAGINA = 48
+API_MAX_PAGINAS = 12  # 576 productos como tope de seguridad
+
+def _api_json(url: str, session: requests.Session):
+    """Descarga un JSON de la API; reintenta con requests y, si falla, usa Selenium."""
+    for intento in range(3):
+        try:
+            r = session.get(url, headers={**HEADERS, "Accept": "application/json"}, timeout=40)
+            if r.status_code == 200:
+                return r.json()
+            print(f"⚠️ API HTTP {r.status_code} (intento {intento+1}/3)", flush=True)
+        except Exception as e:
+            print(f"⚠️ API error: {type(e).__name__} (intento {intento+1}/3)", flush=True)
+        time.sleep(2 * (intento + 1))
+    # Plan B: navegador (por si el servidor bloquea peticiones sin navegador)
+    try:
+        from selenium import webdriver
+        from selenium.webdriver.chrome.options import Options
+        opts = Options()
+        for a in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"):
+            opts.add_argument(a)
+        driver = webdriver.Chrome(options=opts)
+        try:
+            driver.get(url)
+            time.sleep(2)
+            texto = driver.find_element("tag name", "body").text
+            return json.loads(texto)
+        finally:
+            driver.quit()
+    except Exception as e:
+        print(f"❌ API no disponible ni con Selenium: {type(e).__name__}", flush=True)
+        return None
+
+def _oferta_phonehouse(producto: dict):
+    """Mejor oferta de Phone House (vendedor propio, con stock) entre las variantes del producto.
+    Devuelve (precio, precio_lista, imagen) o None si no hay stock del vendedor propio."""
+    mejor = None
+    for item in producto.get("items") or []:
+        for sel in item.get("sellers") or []:
+            if "phone house" not in str(sel.get("sellerName", "")).lower():
+                continue
+            oferta = sel.get("commertialOffer") or {}
+            try:
+                precio = float(oferta.get("Price") or 0)
+                lista = float(oferta.get("ListPrice") or 0)
+                stock = int(oferta.get("AvailableQuantity") or 0)
+            except Exception:
+                continue
+            if precio < 20 or stock <= 0:
+                continue
+            imgs = item.get("images") or []
+            img = (imgs[0].get("imageUrl") if imgs and isinstance(imgs[0], dict) else "") or ""
+            if mejor is None or precio < mejor[0]:
+                mejor = (precio, lista, img)
+    return mejor
+
+def obtener_productos_desde_api(objetivo: int = 72, source_label: str = '1'):
+    session = requests.Session()
+    hoy = datetime.now().strftime("%d/%m/%Y")
+    productos = []
+    vistos = set()
+    sin_stock = 0
+    descartados = 0
+
+    for pagina in range(1, API_MAX_PAGINAS + 1):
+        if len(productos) >= objetivo:
+            break
+        url = f"{API_LISTADO}?page={pagina}&count={API_POR_PAGINA}&locale=es-ES&hideUnavailableItems=true"
+        data = _api_json(url, session)
+        if not data:
+            break
+        lista = data.get("products") or []
+        print(f"📦 API página {pagina}: {len(lista)} productos (total {data.get('recordsFiltered', '?')})", flush=True)
+        if not lista:
+            break
+
+        for pr in lista:
+            if len(productos) >= objetivo:
+                break
+            titulo = normalize_spaces(pr.get("productName") or "")
+            link = (pr.get("link") or "").split("?")[0]
+            if len(titulo) < 6 or not link:
+                continue
+            low = (titulo + " " + link).lower()
+            if any(x in low for x in ["reacondicionado", "renuevo", "reacond"]):
+                continue
+
+            oferta = _oferta_phonehouse(pr)
+            if not oferta:
+                sin_stock += 1
+                continue
+            precio, lista_precio, img = oferta
+            precio_actual = int(round(precio))
+            precio_original = int(round(lista_precio)) if lista_precio > precio else precio_actual
+            if not img:
+                imgs = pr.get("images")
+                img = imgs[0] if isinstance(imgs, list) and imgs and isinstance(imgs[0], str) else ""
+
+            nombre, cap, ram = extraer_nombre_memoria_capacidad(titulo)
+            nombre = titlecase_product_name(nombre)
+            es_iphone = "iphone" in (nombre or "").lower()
+            if es_iphone and not ram:
+                ram = ram_por_modelo_iphone(nombre) or ""
+            if not cap or not ram:
+                descartados += 1
+                continue
+
+            key = f"{nombre}_{cap}_{ram}"
+            if key in vistos:
+                continue
+            vistos.add(key)
+
+            productos.append({
+                "nombre": nombre,
+                "memoria": ram,
+                "capacidad": cap,
+                "precio_actual": precio_actual,
+                "precio_original": precio_original,
+                "img": img,
+                "url_imp": abs_url("https://www.phonehouse.es", link),
+                "enviado_desde": ENVIADO_DESDE,
+                "enviado_desde_tg": ENVIADO_DESDE_TG,
+                "fecha": hoy,
+                "en_stock": True,
+                "clave_unica": key,
+                "version": "IOS" if es_iphone else "Global",
+                "fuente": FUENTE,
+                "codigo_descuento": CODIGO_DESCUENTO,
+                "origen_pagina": source_label,
+                "origen_listado": API_LISTADO,
+            })
+
+        total = data.get("recordsFiltered") or 0
+        if pagina * API_POR_PAGINA >= total:
+            break
+
+    print(f"✅ Productos API válidos: {len(productos)} (sin stock propio: {sin_stock}, sin RAM/capacidad: {descartados})", flush=True)
+    return productos
+
+
 def obtener_datos_remotos():
-    """Extrae productos de PhoneHouse desde el listado (solo cards DOM)."""
+    """Extrae productos de PhoneHouse desde la API VTEX del listado de smartphones nuevos."""
     print("", flush=True)
     print("--- FASE 1: ESCANEANDO PHONE HOUSE ---", flush=True)
     print(f"URL base: {mask_url(START_URL)}", flush=True)
 
     productos_por_clave = {}
-    for label, url in LISTING_URLS:
-        print('-' * 60, flush=True)
-        print(f"Escaneando listado: {mask_url(url)}", flush=True)
-        productos_lista = obtener_productos_desde_dom(url, objetivo=OBJETIVO, source_label=label)
-        for p in productos_lista:
-            k = p.get('clave_unica') or p.get('url_imp')
-            if not k:
-                continue
-            if k in productos_por_clave:
-                ex = productos_por_clave[k]
-                # Merge orígenes
-                ex_labels = set(str(ex.get('origen_pagina','')).split(',')) if ex.get('origen_pagina') else set()
-                p_labels = set(str(p.get('origen_pagina','')).split(',')) if p.get('origen_pagina') else set()
-                merged_labels = sorted([x for x in (ex_labels | p_labels) if x])
-                ex['origen_pagina'] = ','.join(merged_labels)
-                # Si aparece en varias páginas, preferimos el precio más bajo como precio actual
-                try:
-                    if int(p.get('precio_actual', 10**9)) < int(ex.get('precio_actual', 10**9)):
-                        for fld in ['precio_actual','precio_original','img','url_imp','nombre','memoria','capacidad','version']:
-                            if p.get(fld):
-                                ex[fld] = p[fld]
-                except Exception:
-                    pass
-            else:
-                productos_por_clave[k] = p
+    for p in obtener_productos_desde_api(objetivo=OBJETIVO, source_label='1'):
+        productos_por_clave[p.get('clave_unica') or p.get('url_imp')] = p
 
     productos = list(productos_por_clave.values())
 
