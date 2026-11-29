@@ -51,7 +51,7 @@ FUENTE = "Phone House"
 ID_IMPORTACION = "https://www.phonehouse.es"
 ENVIADO_DESDE = "España"
 ENVIADO_DESDE_TG = "🇪🇸 España"
-CODIGO_DESCUENTO = "OFERTA PROMO"
+CODIGO_DESCUENTO = ""  # Phone House no tiene cupón; no mostrar un código inventado
 
 OBJETIVO = 72
 
