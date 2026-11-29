@@ -337,19 +337,37 @@ def _diagnostico_html(driver):
     """Si no se encuentran las tarjetas, imprime pistas de la estructura actual de la página."""
     try:
         print(f"🔎 DIAGNÓSTICO título: {driver.title}", flush=True)
-        enlaces = driver.find_elements("css selector", "a[href*='/movil/']")
-        print(f"🔎 DIAGNÓSTICO enlaces con /movil/: {len(enlaces)}", flush=True)
-        for a in enlaces[:3]:
-            print("🔎 href:", mask_url((a.get_attribute("href") or "")), flush=True)
-        if enlaces:
-            nodo = enlaces[0]
-            for _ in range(3):
+        todos = driver.find_elements("css selector", "a[href]")
+        print(f"🔎 DIAGNÓSTICO enlaces totales: {len(todos)}", flush=True)
+        # primer segmento de ruta más frecuente
+        from collections import Counter
+        cnt = Counter()
+        ejemplos = {}
+        for a in todos:
+            h = (a.get_attribute("href") or "").split("?")[0]
+            seg = "/" + "/".join(urllib.parse.urlsplit(h).path.strip("/").split("/")[:1])
+            cnt[seg] += 1
+            ejemplos.setdefault(seg, h)
+        for seg, n in cnt.most_common(12):
+            print(f"🔎 ruta {seg}: {n} enlaces, ej: {ejemplos[seg]}", flush=True)
+        # tarjeta: elemento hoja que contenga el nombre de un móvil
+        nodo = None
+        for palabra in ("Galaxy", "iPhone", "Redmi", "OPPO"):
+            els = driver.find_elements("xpath", f"//*[not(*)][contains(text(),'{palabra}')]")
+            if els:
+                nodo = els[0]
+                break
+        if nodo is not None:
+            for nivel in range(1, 9):
                 try:
                     nodo = nodo.find_element("xpath", "..")
                 except Exception:
                     break
-            html = (nodo.get_attribute("outerHTML") or "")[:2500]
-            html = re.sub(r"(href|src)=\"[^\"]*\"", r'\1="…"', html)
+                if len(nodo.find_elements("css selector", "a[href]")) >= 1 and len((nodo.get_attribute("outerHTML") or "")) > 600:
+                    break
+            html = (nodo.get_attribute("outerHTML") or "")[:3500]
+            html = re.sub(r'(src|srcset|data-src)="[^"]*"', r'\1="…"', html)
+            html = re.sub(r'href="([^"?]*)[^"]*"', r'href="\1"', html)
             print("🔎 TARJETA (HTML recortado):", html, flush=True)
         else:
             body = driver.find_element("tag name", "body").get_attribute("innerText") or ""
