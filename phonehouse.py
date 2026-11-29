@@ -31,13 +31,14 @@ START_URL = os.getenv('SOURCE_URL_PHONEHOUSE') or 'https://www.phonehouse.es/mov
 # URLs de listados a escanear (1=principal, 2=novedades, 3=top-ventas)
 LISTING_URLS = [
     ('1', START_URL),
-    ('2', 'https://www.phonehouse.es/moviles-y-telefonia/moviles/novedades.html'),
-    ('3', 'https://www.phonehouse.es/moviles-y-telefonia/moviles/top-ventas.html'),
+    ('2', 'https://www.phonehouse.es/telefonia/telefonia-movil/smartphones-nuevos'),
 ]
 
 # Para evitar importar productos de otras secciones: solo aceptamos páginas cuyo path coincida con alguno de estos listados
 from urllib.parse import urlsplit
 ALLOWED_LISTING_PATHS = { urlsplit(u).path for _, u in LISTING_URLS }
+# Phone House rediseñó la web (2026): estas rutas son listados válidos de smartphones
+ALLOWED_LISTING_PATHS |= {'/moviles-y-telefonia', '/telefonia/telefonia-movil/smartphones-nuevos'}
 
 EXPECTED_PATH = '/moviles-y-telefonia/moviles/todos-los-smartphones.html'
 
@@ -331,6 +332,31 @@ def extraer_specs_ram_cap(soup: BeautifulSoup):
 
     return cap, ram
 
+
+def _diagnostico_html(driver):
+    """Si no se encuentran las tarjetas, imprime pistas de la estructura actual de la página."""
+    try:
+        print(f"🔎 DIAGNÓSTICO título: {driver.title}", flush=True)
+        enlaces = driver.find_elements("css selector", "a[href*='/movil/']")
+        print(f"🔎 DIAGNÓSTICO enlaces con /movil/: {len(enlaces)}", flush=True)
+        for a in enlaces[:3]:
+            print("🔎 href:", mask_url((a.get_attribute("href") or "")), flush=True)
+        if enlaces:
+            nodo = enlaces[0]
+            for _ in range(3):
+                try:
+                    nodo = nodo.find_element("xpath", "..")
+                except Exception:
+                    break
+            html = (nodo.get_attribute("outerHTML") or "")[:2500]
+            html = re.sub(r"(href|src)=\"[^\"]*\"", r'\1="…"', html)
+            print("🔎 TARJETA (HTML recortado):", html, flush=True)
+        else:
+            body = driver.find_element("tag name", "body").get_attribute("innerText") or ""
+            print("🔎 TEXTO página:", normalize_spaces(body)[:600], flush=True)
+    except Exception as e:
+        print(f"🔎 DIAGNÓSTICO falló: {e}", flush=True)
+
 # --------------------------
 # SCROLL: obtener HTML renderizado
 # --------------------------
@@ -448,9 +474,13 @@ def obtener_productos_desde_dom(url: str, objetivo: int = 72, source_label: str 
             print(f"❌ No se detecta el listado esperado. Para evitar importar productos de otras secciones, se aborta. (path='{final_path}')", flush=True)
             return []
 
-        WebDriverWait(driver, 20).until(
-            EC.presence_of_element_located((By.CSS_SELECTOR, "div.item-listado-final"))
-        )
+        try:
+            WebDriverWait(driver, 20).until(
+                EC.presence_of_element_located((By.CSS_SELECTOR, "div.item-listado-final"))
+            )
+        except Exception:
+            _diagnostico_html(driver)
+            return []
 
         print("🧭 Haciendo scroll hasta el final...", flush=True)
         last_h = 0
@@ -471,6 +501,7 @@ def obtener_productos_desde_dom(url: str, objetivo: int = 72, source_label: str 
         items = driver.find_elements(By.CSS_SELECTOR, 'div.item-listado-final > input[data-item_id][data-item_name]')
         print(f"✅ Items de listado detectados (página {source_label}): {len(items)}", flush=True)
         if len(items) == 0:
+            _diagnostico_html(driver)
             print("❌ No se detecta el listado esperado en esta página. Para evitar importar productos de otras secciones, se aborta.", flush=True)
             return []
 
