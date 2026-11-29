@@ -1,8 +1,8 @@
 name: Import samsung
 
 on:
-   schedule:
-   cron: "00 18 * * *"
+  schedule:
+    - cron: "00 18 * * *"
   workflow_dispatch:
 
 permissions:
@@ -19,24 +19,35 @@ jobs:
 
     steps:
       - name: Descargar código
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: Configurar Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: "3.10"
 
       - name: Instalar librerías
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 woocommerce lxml pillow
-          python -m pip install --upgrade pip
-          pip install selenium Pillow woocommerce requests beautifulsoup4
+          pip install requests beautifulsoup4 woocommerce lxml pillow selenium
 
       - name: Mostrar archivos del repositorio
         run: |
           echo ">>> LISTADO DE ARCHIVOS:"
           ls -R .
+
+      - name: Comprobar claves de WooCommerce
+
+        env:
+
+          WP_URL: ${{ secrets.WP_URL }}
+
+          WP_KEY: ${{ secrets.WP_KEY }}
+
+          WP_SECRET: ${{ secrets.WP_SECRET }}
+
+        run: python wc_check.py
+
 
       - name: Ejecutar Script Samsung
         env:

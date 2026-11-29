@@ -409,6 +409,33 @@ def expandir_url(url: str) -> str:
 
 
 # --- GESTIÓN DE CATEGORÍAS ---
+TIENDAS_ESPANA = [
+    "pccomponentes",
+    "aliexpress plaza",
+    "mediamarkt",
+    "amazon",
+    "fnac",
+    "phone house",
+    "powerplanet",
+]
+
+
+def detectar_enviado_desde(fuente):
+    return "España" if (fuente or "").strip().lower() in TIENDAS_ESPANA else ""
+
+
+def bandera_enviado_desde(enviado_desde):
+    return {
+        "España": "🇪🇸 España",
+        "Europa": "🇪🇺 Europa",
+        "China": "🇨🇳 China",
+    }.get(enviado_desde or "", "")
+
+
+def detectar_version(nombre, fuente):
+    return "Global Version"
+
+
 def obtener_todas_las_categorias():
     categorias = []
     page = 1

@@ -127,7 +127,8 @@ def calcular_precio_original(precio_actual: int, factor: float = 1.20) -> int:
         return 0
     if pa <= 0:
         return 0
-    return int(math.ceil(pa * factor))
+    # Sin precio anterior real no se inventa ningun descuento: original == actual.
+    return pa
 
 
 # (todo el archivo es EXACTAMENTE igual al tuyo, solo cambia esta función)
@@ -1570,7 +1571,7 @@ def extract_products_from_main_listing(listing_url: str):
                         remote["precio_actual"] = cur
                     if not multi_variant:
                         if orig > 0:
-                            remote["precio_original"] = max(orig, remote["precio_actual"] + 1)
+                            remote["precio_original"] = orig if orig > remote["precio_actual"] else remote["precio_actual"]
                         else:
                             remote["precio_original"] = max(int(remote.get("precio_original") or 0), calcular_precio_original(remote["precio_actual"]))
                     remote["codigo_descuento"] = codigo

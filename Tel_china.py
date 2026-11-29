@@ -586,7 +586,8 @@ def calcular_precio_original(precio_actual: int, factor: float = 1.20) -> int:
         return 0
     if pa <= 0:
         return 0
-    return int(math.ceil(pa * factor))
+    # Sin precio anterior real no se inventa ningun descuento: original == actual.
+    return int(pa)
 
 
 def detectar_fuente_por_url(url: str) -> str:
@@ -695,7 +696,7 @@ async def main():
         nombre = _normalizar_espacios_nombre(nombre)
         nombre = re.sub(r"\s+[iI]$", "", nombre).strip()
 
-        precio_original = calcular_precio_original(precio_actual, 1.20)
+        precio_original = calcular_precio_original(precio_actual)
 
         # enlaces del mensaje (evitar t.me)
         links = [a["href"] for a in msg.find_all("a", href=True) if "t.me" not in a["href"]]

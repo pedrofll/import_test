@@ -40,6 +40,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests beautifulsoup4 unidecode woocommerce
 
+      - name: Comprobar claves de WooCommerce
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_KEY: ${{ secrets.WP_KEY }}
+          WP_SECRET: ${{ secrets.WP_SECRET }}
+        run: python wc_check.py
+
       - name: Run Smart-GSM importer
         env:
           WP_URL: ${{ secrets.WP_URL }}
