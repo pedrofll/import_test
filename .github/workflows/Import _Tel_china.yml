@@ -17,10 +17,10 @@ jobs:
 
     steps:
     - name: Descargar código
-      uses: actions/checkout@v3
+      uses: actions/checkout@v4
 
     - name: Configurar Python
-      uses: actions/setup-python@v4
+      uses: actions/setup-python@v5
       with:
         python-version: '3.10'
 
@@ -29,6 +29,19 @@ jobs:
         python -m pip install --upgrade pip
         # Instalamos las librerías que usa tu script
         pip install requests beautifulsoup4 woocommerce lxml
+
+    - name: Comprobar claves de WooCommerce
+
+      env:
+
+        WP_URL: ${{ secrets.WP_URL }}
+
+        WP_KEY: ${{ secrets.WP_KEY }}
+
+        WP_SECRET: ${{ secrets.WP_SECRET }}
+
+      run: python wc_check.py
+
 
     - name: Ejecutar Script
       env:

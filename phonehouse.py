@@ -80,14 +80,15 @@ summary_duplicados = []  # variantes/color/duplicados detectados
 # --------------------------
 
 def calcular_precio_original(precio_actual: int, factor: float = 1.20) -> int:
-    """Si el origen no trae precio tachado, estimamos PVP = precio_actual * 1.20 (redondeo al alza)."""
+    """Si el origen no trae precio tachado, no se inventa uno: se devuelve el precio actual."""
     try:
         pa = int(precio_actual)
     except Exception:
         return 0
     if pa <= 0:
         return 0
-    return int(math.ceil(pa * factor))
+    # Sin precio anterior real no se inventa ningun descuento: original == actual.
+    return pa
 
 def normalize_spaces(s: str) -> str:
     return re.sub(r"\s+", " ", (s or "")).strip()
@@ -942,8 +943,8 @@ def fetch_ficha_producto(url: str, session: requests.Session, max_retries: int =
                     titulo = normalize_spaces(og["content"])
 
             j2 = _extract_jsonld_product(soup)
-            if not titulo and j.get("titulo"):
-                titulo = j["titulo"]
+            if not titulo and j2.get("titulo"):
+                titulo = j2["titulo"]
 
             # Imagen
             img = _extract_img(soup)
