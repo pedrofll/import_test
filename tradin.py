@@ -515,6 +515,7 @@ def sincronizar(remotos):
 
     procesados_run = set()
     vistos_ids = set()
+    urls_remotas = {construir_clave_url(x) for x in remotos if construir_clave_url(x)}
 
     for r in remotos:
         try:
@@ -539,11 +540,18 @@ def sincronizar(remotos):
                 continue
             procesados_run.add(clave_r)
 
-            match = locales_index.get(clave_r)
+            # Primero por enlace exacto (dos anuncios del mismo modelo pueden tener enlaces y precios distintos,
+            # p. ej. versión HK y versión normal); la combinación nombre+memoria+capacidad solo sirve
+            # si ese anuncio local no pertenece a otro enlace que sigue vivo en la tienda.
+            match = locales_url_index.get(clave_url_r) if clave_url_r else None
             if not match:
-                match = locales_combo_index.get(clave_combo_r)
-            if not match and clave_url_r:
-                match = locales_url_index.get(clave_url_r)
+                match = locales_index.get(clave_r)
+            if not match:
+                cand = locales_combo_index.get(clave_combo_r)
+                if cand:
+                    url_cand = normalizar_url_clave(cand["meta"].get("enlace_de_compra_importado", ""))
+                    if not url_cand or ("url::" + url_cand) not in urls_remotas:
+                        match = cand
 
             if match:
                 vistos_ids.add(match["id"])
