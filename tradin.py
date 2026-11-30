@@ -444,6 +444,32 @@ def obtener_datos_remotos():
     return remotos_unicos
 
 # --- FASE 2: SINCRONIZACIÓN ---
+def retirar_obsoletos(locales, vistos_ids, n_remotos, lista_completa=True, minimo=10, ratio=0.4):
+    """Envía a la papelera (reversible 30 días) los anuncios de esta tienda que ya no aparecen.
+    Solo actúa si la lectura de hoy parece fiable, para no vaciar la web por un fallo puntual."""
+    obsoletos = [l for l in locales if l["id"] not in vistos_ids]
+    if not obsoletos:
+        print("\n🧹 Obsoletos: no hay ninguno.", flush=True)
+        return []
+    if not lista_completa:
+        print(f"\n🧹 Obsoletos: {len(obsoletos)} sin aparecer, pero el listado de hoy está recortado. No se retira nada.", flush=True)
+        return []
+    if n_remotos < minimo or n_remotos < ratio * max(len(locales), 1):
+        print(f"\n🧹 Obsoletos: la lectura de hoy parece incompleta ({n_remotos} productos frente a {len(locales)} en la web). No se retira nada.", flush=True)
+        return []
+    retirados = []
+    for l in obsoletos:
+        try:
+            res = wcapi.delete(f"products/{l['id']}", params={"force": False})
+            if res.status_code in (200, 201):
+                retirados.append({"nombre": l.get("nombre", ""), "id": l["id"], "razon": "Ya no aparece en la tienda"})
+                print(f"   🧹 RETIRADO (papelera): {l.get('nombre','')} (ID {l['id']})", flush=True)
+            else:
+                print(f"   ⚠️ No se pudo retirar ID {l['id']}: HTTP {res.status_code}", flush=True)
+        except Exception as e:
+            print(f"   ⚠️ No se pudo retirar ID {l['id']}: {type(e).__name__}", flush=True)
+    return retirados
+
 def sincronizar(remotos):
     print(f"--- FASE 2: SINCRONIZANDO ---")
     cache_categorias = obtener_todas_las_categorias()
@@ -485,6 +511,7 @@ def sincronizar(remotos):
         page += 1
 
     procesados_run = set()
+    vistos_ids = set()
 
     for r in remotos:
         try:
@@ -515,6 +542,8 @@ def sincronizar(remotos):
             if not match and clave_url_r:
                 match = locales_url_index.get(clave_url_r)
 
+            if match:
+                vistos_ids.add(match["id"])
             url_aff = f"{r['url_imp']}{ID_AFILIADO_TRADINGSENZHEN}"
             url_final = acortar_url(url_aff)
 
@@ -602,6 +631,7 @@ def sincronizar(remotos):
                             creado = True
                             prod_res = res.json()
                             summary_creados.append({"nombre": r['nombre'], "id": prod_res.get('id')})
+                            vistos_ids.add(prod_res.get('id'))
 
                             url_short = acortar_url(prod_res.get('permalink'))
                             if url_short:
@@ -641,6 +671,8 @@ def sincronizar(remotos):
         except:
             print(f"   ❌ ERROR en {r['nombre']}")
             summary_fallidos.append(r['nombre'])
+
+    summary_eliminados.extend(retirar_obsoletos(locales, vistos_ids, len(remotos)))
 
     print("\n" + "="*60)
     print(f"📋 RESUMEN DE EJECUCIÓN ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')})")

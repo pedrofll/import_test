@@ -1289,6 +1289,32 @@ def actualizar_imagen_categoria(cache_categorias, cat_id, img_src):
 # --------------------------
 # SINCRONIZACIÓN WC
 # --------------------------
+def retirar_obsoletos(locales, vistos_ids, n_remotos, lista_completa=True, minimo=10, ratio=0.4):
+    """Envía a la papelera (reversible 30 días) los anuncios de esta tienda que ya no aparecen.
+    Solo actúa si la lectura de hoy parece fiable, para no vaciar la web por un fallo puntual."""
+    obsoletos = [l for l in locales if l["id"] not in vistos_ids]
+    if not obsoletos:
+        print("\n🧹 Obsoletos: no hay ninguno.", flush=True)
+        return []
+    if not lista_completa:
+        print(f"\n🧹 Obsoletos: {len(obsoletos)} sin aparecer, pero el listado de hoy está recortado. No se retira nada.", flush=True)
+        return []
+    if n_remotos < minimo or n_remotos < ratio * max(len(locales), 1):
+        print(f"\n🧹 Obsoletos: la lectura de hoy parece incompleta ({n_remotos} productos frente a {len(locales)} en la web). No se retira nada.", flush=True)
+        return []
+    retirados = []
+    for l in obsoletos:
+        try:
+            res = wcapi.delete(f"products/{l['id']}", params={"force": False})
+            if res.status_code in (200, 201):
+                retirados.append({"nombre": l.get("nombre", ""), "id": l["id"], "razon": "Ya no aparece en la tienda"})
+                print(f"   🧹 RETIRADO (papelera): {l.get('nombre','')} (ID {l['id']})", flush=True)
+            else:
+                print(f"   ⚠️ No se pudo retirar ID {l['id']}: HTTP {res.status_code}", flush=True)
+        except Exception as e:
+            print(f"   ⚠️ No se pudo retirar ID {l['id']}: {type(e).__name__}", flush=True)
+    return retirados
+
 def sincronizar(remotos):
     print("\n--- FASE 2: SINCRONIZANDO ---", flush=True)
     cache_categorias = obtener_todas_las_categorias()
@@ -1310,6 +1336,7 @@ def sincronizar(remotos):
 
     print(f"📦 Productos Phone House existentes en la web: {len(locales)}", flush=True)
     print(f"📦 Productos remotos a procesar: {len(remotos)}", flush=True)
+    vistos_ids = set()
 
     for r in remotos:
         try:
@@ -1344,6 +1371,8 @@ def sincronizar(remotos):
                 None
             )
 
+            if match:
+                vistos_ids.add(match["id"])
             id_padre, id_hijo = resolver_jerarquia(r["nombre"], cache_categorias)
 
             img_subcat = obtener_imagen_categoria(cache_categorias, id_hijo)
@@ -1431,6 +1460,7 @@ def sincronizar(remotos):
                             creado = True
                             prod = res.json()
                             summary_creados.append({"nombre": r["nombre"], "id": prod.get("id")})
+                            vistos_ids.add(prod.get("id"))
                             print(f"✅ CREADO -> ID: {prod.get('id')}", flush=True)
 
                             # Acortar permalink del post
@@ -1459,6 +1489,9 @@ def sincronizar(remotos):
         except Exception as e:
             summary_fallidos.append(r.get("nombre", "desconocido"))
             print(f"❌ ERROR en {r.get('nombre','?')}: {e}", flush=True)
+
+    # Anuncios que ya no están en la tienda (el listado de la API solo incluye lo que tiene stock propio)
+    summary_eliminados.extend(retirar_obsoletos(locales, vistos_ids, len(remotos), lista_completa=(len(remotos) < OBJETIVO)))
 
     # Resumen
     total = (
