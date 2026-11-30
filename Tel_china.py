@@ -40,6 +40,7 @@ AFF_DHGATE = os.getenv("AFF_DHGATE", "").strip()
 summary_creados = []
 summary_eliminados = []
 summary_ignorados = []
+summary_sin_foto = []  # productos que se quedan sin foto (en borrador)
 summary_actualizados = []  # lista de dicts: {nombre,id,cambios}
 hoy_dt = datetime.now()
 hoy_fmt = hoy_dt.strftime("%d/%m/%Y %H:%M")
@@ -804,6 +805,56 @@ def expandir_url(url: str) -> str:
         return url
 
 
+def avisar_sin_foto(lista):
+    """Imprime los productos sin foto y avisa por GitHub (issue con mención = correo al dueño).
+    No necesita contraseñas: usa el GITHUB_TOKEN del workflow."""
+    print("\n============================================================")
+    print(f"📷 PRODUCTOS SIN FOTO (en borrador): {len(lista)}")
+    for it in lista:
+        print(f"- {it['nombre']} (ID: {it['id']}) | {it.get('estado','')} | oferta: {it.get('origen','')}")
+    print("============================================================")
+    token = os.environ.get("GITHUB_TOKEN", "")
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    if not token or not repo:
+        print("ℹ️ Sin GITHUB_TOKEN/GITHUB_REPOSITORY: no se envía aviso.")
+        return
+    titulo = "Tel_china: productos sin foto (en borrador)"
+    hdr = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+    api = f"https://api.github.com/repos/{repo}"
+    try:
+        r = requests.get(f"{api}/issues", headers=hdr, params={"state": "open", "per_page": 100}, timeout=30)
+        abierta = None
+        if r.status_code == 200:
+            for i in r.json():
+                if i.get("title") == titulo and "pull_request" not in i:
+                    abierta = i
+                    break
+        else:
+            print(f"⚠️ No se pudo listar issues: HTTP {r.status_code}")
+            return
+        owner = repo.split("/")[0]
+        cuerpo = f"@{owner} estos productos se han dejado en **borrador** porque no se ha encontrado foto:\n\n"
+        cuerpo += "\n".join(f"- {it['nombre']} (ID {it['id']}) - [oferta]({it.get('origen','')})" for it in lista)
+        cuerpo += "\n\nPon la foto destacada y publícalo, o déjalo: si la encuentra una ejecución futura, se publicará solo."
+        firma = "|".join(sorted(str(it["id"]) for it in lista))
+        if lista:
+            if abierta is None:
+                rr = requests.post(f"{api}/issues", headers=hdr, json={"title": titulo, "body": cuerpo + f"\n\n<!-- ids:{firma} -->"}, timeout=30)
+                print(f"📧 Aviso creado (HTTP {rr.status_code})")
+            elif f"ids:{firma}" not in (abierta.get("body") or ""):
+                requests.patch(f"{api}/issues/{abierta['number']}", headers=hdr, json={"body": cuerpo + f"\n\n<!-- ids:{firma} -->"}, timeout=30)
+                rr = requests.post(f"{api}/issues/{abierta['number']}/comments", headers=hdr, json={"body": cuerpo}, timeout=30)
+                print(f"📧 Aviso actualizado (HTTP {rr.status_code})")
+            else:
+                print("ℹ️ Mismo listado que el aviso abierto: no se repite.")
+        elif abierta is not None:
+            requests.post(f"{api}/issues/{abierta['number']}/comments", headers=hdr, json={"body": "Ya no queda ningún producto sin foto."}, timeout=30)
+            requests.patch(f"{api}/issues/{abierta['number']}", headers=hdr, json={"state": "closed"}, timeout=30)
+            print("📧 Aviso cerrado: no quedan productos sin foto.")
+    except Exception as e:
+        print(f"⚠️ No se pudo enviar el aviso: {type(e).__name__}")
+
+
 def enviar_email(asunto: str, cuerpo: str) -> None:
     try:
         _ = asunto, cuerpo
@@ -1118,13 +1169,27 @@ async def main():
                 _buenas = ("categoría", "web", "Chinabay", "PowerPlanet", "Phone House")
                 _origen_actual = str(metas_exist.get("foto_origen") or "")
                 _mejorable = bool(_origen_actual) and _origen_actual not in _buenas and foto_origen in _buenas
+                _marcado_sin_foto = str(metas_exist.get("sin_foto") or "") == "1"
+                _estado_actual = str(producto_existente_match.get("status") or "")
                 payload_foto = None
                 if imagen_subcategoria and (not tiene_foto or not foto_de_tienda or _mejorable):
                     payload_foto = {"images": [{"src": imagen_subcategoria}], "meta_data": [{"key": "foto_origen", "value": foto_origen}]}
                     msg_ok = f"🖼️ FOTO PUESTA ({foto_origen}) -> {nombre} (ID: {exist_id})"
+                    if _marcado_sin_foto:
+                        # Estaba en borrador por no tener foto: ya la tiene, se publica.
+                        payload_foto["status"] = "publish"
+                        payload_foto["meta_data"].append({"key": "sin_foto", "value": ""})
+                        msg_ok += " y PUBLICADO (salía de borrador)"
                 elif not imagen_subcategoria and tiene_foto and not foto_de_tienda:
-                    payload_foto = {"images": []}
-                    msg_ok = f"🧹 FOTO DE TELEGRAM RETIRADA (sin foto de tienda disponible) -> {nombre} (ID: {exist_id})"
+                    payload_foto = {"images": [], "status": "draft", "meta_data": [{"key": "sin_foto", "value": "1"}]}
+                    msg_ok = f"🧹 FOTO DE TELEGRAM RETIRADA (sin foto de tienda disponible) -> {nombre} (ID: {exist_id}); pasa a BORRADOR"
+                elif not imagen_subcategoria and not tiene_foto:
+                    # Sigue sin foto: debe estar en borrador y marcado.
+                    if _estado_actual != "draft" or not _marcado_sin_foto:
+                        payload_foto = {"status": "draft", "meta_data": [{"key": "sin_foto", "value": "1"}]}
+                        msg_ok = f"📝 SIN FOTO -> {nombre} (ID: {exist_id}) pasa a BORRADOR"
+                if not imagen_subcategoria and (not tiene_foto or not foto_de_tienda):
+                    summary_sin_foto.append({"nombre": nombre, "id": exist_id, "url": producto_existente_match.get("permalink", ""), "origen": url_importada_sin_afiliado, "estado": "en borrador"})
                 if payload_foto is not None:
                     try:
                         res_foto = wcapi.put(f"products/{exist_id}", payload_foto)
@@ -1133,10 +1198,10 @@ async def main():
                             cuerpo = res_foto.json()
                         except Exception:
                             pass
-                        ok = res_foto.status_code in (200, 201) and (bool(cuerpo.get("images")) == bool(payload_foto["images"]))
+                        ok = res_foto.status_code in (200, 201) and (("images" not in payload_foto) or (bool(cuerpo.get("images")) == bool(payload_foto["images"])))
                         if ok:
                             print(msg_ok)
-                            summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["imagen actualizada"], "vars_match": {}})
+                            summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["imagen actualizada" if "images" in payload_foto else "pasa a borrador (sin foto)"], "vars_match": {}})
                         else:
                             print(f"⚠️ FOTO NO ACTUALIZADA -> {nombre} (ID: {exist_id}) HTTP {res_foto.status_code} | {(res_foto.text or '')[:300]}")
                         continue
@@ -1148,6 +1213,10 @@ async def main():
 
         if imagen_subcategoria and foto_origen:
             data["meta_data"].append({"key": "foto_origen", "value": foto_origen})
+        if not imagen_subcategoria:
+            # Sin foto: se crea en borrador y se avisa al final de la ejecución.
+            data["status"] = "draft"
+            data["meta_data"].append({"key": "sin_foto", "value": "1"})
 
         # --- CREACIÓN CON REINTENTOS ---
         intentos, max_intentos, creado = 0, 10, False
@@ -1165,6 +1234,8 @@ async def main():
                     if plink_short:
                         wcapi.put(f"products/{new_id}", {"meta_data": [{"key": "url_post_acortada", "value": plink_short}]})
                     summary_creados.append({"nombre": nombre, "id": new_id})
+                    if not imagen_subcategoria:
+                        summary_sin_foto.append({"nombre": nombre, "id": new_id, "url": plink_raw, "origen": url_importada_sin_afiliado, "estado": "creado en borrador"})
 
                     print(f"✅ CREADO -> {nombre} (ID: {new_id})")
                     print(f"14b) URL Post Acortada (WP): {plink_short}")
@@ -1225,6 +1296,8 @@ async def main():
     lineas_resumen.append("============================================================")
     resumen_txt = "\n".join(lineas_resumen)
     print(resumen_txt)
+
+    avisar_sin_foto(summary_sin_foto)
 
     try:
         enviar_email(f"Reporte {hoy_fmt2}", resumen_txt)

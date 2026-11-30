@@ -9,6 +9,7 @@ on:
 permissions:
   actions: write
   contents: read
+  issues: write
 # -----------------------------
 
 jobs:
@@ -59,6 +60,8 @@ jobs:
         AFF_TRADINGSENZHEN: ${{ secrets.AFF_TRADINGSENZHEN }}
         AFF_DHGATE: ${{ secrets.AFF_DHGATE }}
         AFF_ELCORTEINGLES: ${{ secrets.AFF_ELCORTEINGLES }}    
+        GITHUB_TOKEN: ${{ github.token }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
           
         
       run: python Tel_china.py
