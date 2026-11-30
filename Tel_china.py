@@ -707,6 +707,11 @@ def extraer_datos(texto):
     if memoria == "N/A" or capacidad == "N/A":
         return "SKIP_SPECS"
 
+    # Regla especial: el Realme P4 5G real solo existe en 6/8 GB + 128/256 GB.
+    # Un "Realme P4" de 4 GB + 64 GB es en realidad el P4 Lite.
+    if re.fullmatch(r"(?i)realme p4", nombre.strip()) and memoria == "4 GB" and capacidad == "64 GB":
+        nombre = "Realme P4 Lite"
+
     version = "GLOBAL Version" if "GLOBAL" in t_clean.upper() else "EU VERSION"
 
     # precio actual
