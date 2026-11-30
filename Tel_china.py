@@ -928,9 +928,18 @@ async def main():
                 # Si el anuncio ya existía sin imagen y hoy tenemos la foto del mensaje, se la añadimos.
                 if not producto_existente_match.get("images") and (foto_tg or imagen_subcategoria):
                     try:
-                        wcapi.put(f"products/{exist_id}", {"images": [{"src": imagen_subcategoria or foto_tg}]})
-                        print(f"🖼️ FOTO AÑADIDA -> {nombre} (ID: {exist_id})")
-                        summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["imagen añadida"], "vars_match": {}})
+                        res_foto = wcapi.put(f"products/{exist_id}", {"images": [{"src": imagen_subcategoria or foto_tg}]})
+                        cuerpo = {}
+                        try:
+                            cuerpo = res_foto.json()
+                        except Exception:
+                            pass
+                        if res_foto.status_code in (200, 201) and cuerpo.get("images"):
+                            print(f"🖼️ FOTO AÑADIDA -> {nombre} (ID: {exist_id})")
+                            summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["imagen añadida"], "vars_match": {}})
+                        else:
+                            host_foto = (imagen_subcategoria or foto_tg).split("/")[2] if (imagen_subcategoria or foto_tg).count("/") >= 2 else ""
+                            print(f"⚠️ FOTO NO AÑADIDA -> {nombre} (ID: {exist_id}) HTTP {res_foto.status_code} | host foto: {host_foto} | respuesta: {(res_foto.text or '')[:300]}")
                         continue
                     except Exception as e:
                         print(f"⚠️ No se pudo añadir la foto a {nombre} (ID: {exist_id}): {e}")
