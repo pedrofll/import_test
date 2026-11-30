@@ -26,6 +26,9 @@ URL_ORIGEN = os.environ.get("SOURCE_URL_CHINABAY", "")
 # Según tu spec: c) https://chinabay.es
 IMPORTADO_DE_FIJO = "https://chinabay.es"
 
+# Productos ya importados por otros scripts con los que NO se debe duplicar (mismo nombre + memoria + capacidad).
+ORIGENES_SIN_DUPLICAR = ("Telegram_Chinabay", "https://tradingshenzhen.com/", "https://tradingshenzhen.com")
+
 # --- PARÁMETROS DE AFILIADO (desde secrets) ---
 ID_AFILIADO_ALIEXPRESS = os.environ.get("AFF_ALIEXPRESS", "")
 ID_AFILIADO_TRADINGSENZHEN = os.environ.get("AFF_TRADINGSENZHEN", "")
@@ -715,8 +718,10 @@ def sincronizar_productos(remotos):
                     break
                 for p in res_t:
                     meta_t = {m['key']: m['value'] for m in p.get('meta_data', [])}
-                    if str(meta_t.get('importado_de', '')).strip() == "Telegram_Chinabay":
+                    _imp_t = str(meta_t.get('importado_de', '')).strip()
+                    if _imp_t in ORIGENES_SIN_DUPLICAR:
                         telegram_existentes.append({
+                            "origen": _imp_t,
                             "id": p['id'],
                             "name": normalize_text(str(p['name'])).strip().lower(),
                             "memoria": normalize_memoria(meta_t.get('memoria', '')),
@@ -795,7 +800,7 @@ def sincronizar_productos(remotos):
                              and t['capacidad'] == normalize_memoria(remoto['capacidad'])), None)
                 if _dup:
                     remoto['_procesado'] = True
-                    print(f"    ⏭️ {remoto['name']} ya existe desde Telegram (ID: {_dup['id']}). No se duplica.", flush=True)
+                    print(f"    ⏭️ {remoto['name']} ya existe en la web ({_dup['origen']}, ID: {_dup['id']}). No se duplica.", flush=True)
                     summary_existentes.append({"nombre": remoto['name'], "id": _dup['id']})
                     if not _dup['tiene_foto'] and remoto.get('image_original') and _imagen_directa_valida(remoto['image_original']):
                         payload_t = {"images": [{"src": remoto['image_original']}],
