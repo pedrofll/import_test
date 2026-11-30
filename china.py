@@ -260,9 +260,40 @@ def formatear_precio_str(precio_float):
         return str(int(precio_float))
     return str(precio_float)
 
+def _imagen_directa_valida(url):
+    """Imagen original de la web de Chinabay (no miniatura de Elementor): WordPress la descarga directamente."""
+    try:
+        host = urlparse(URL_ORIGEN).netloc
+        return bool(host) and host in url and "/wp-content/uploads/" in url and "elementor/thumbs" not in url
+    except Exception:
+        return False
+
+
+def imagen_ficha_chinabay(url_ficha):
+    """Imagen buena (og:image) de la ficha de la oferta en Chinabay. '' si no se encuentra."""
+    try:
+        r = requests.get(url_ficha, headers={'User-Agent': 'Mozilla/5.0'}, timeout=15)
+        if r.status_code != 200:
+            return ""
+        soup = BeautifulSoup(r.text, 'lxml')
+        og = soup.find("meta", property="og:image")
+        cand = (og.get("content") or "").strip() if og else ""
+        if cand.startswith("http") and "/wp-content/uploads/" in cand:
+            return cand
+        for im in soup.select("img[src*='/wp-content/uploads/']"):
+            src = (im.get("src") or "").strip()
+            if src.startswith("http") and "elementor/thumbs" not in src:
+                return src
+    except Exception:
+        pass
+    return ""
+
+
 def generar_url_puente(url_imagen_original):
     if not url_imagen_original:
         return ""
+    if _imagen_directa_valida(url_imagen_original):
+        return url_imagen_original
     try:
         headers = {'User-Agent': 'Mozilla/5.0', 'Referer': URL_ORIGEN or ''}
         r = requests.get(url_imagen_original, headers=headers, timeout=15)
@@ -508,8 +539,8 @@ def obtener_productos_remotos():
                 memoria_clean = re.sub(r'\s+', ' ', memoria_raw).strip()
                 memoria = ""
                 capacidad = ""
-                if "·" in memoria_clean:
-                    parts = memoria_clean.split("·")
+                if "·" in memoria_clean or "|" in memoria_clean:
+                    parts = re.split(r"[·|]", memoria_clean)
                     memoria = normalize_memoria(parts[0])
                     capacidad = normalize_memoria(parts[1])
                 elif "/" in memoria_clean:
@@ -562,6 +593,10 @@ def obtener_productos_remotos():
                 img = item.select_one("div.elementor-widget-image img")
                 img_src_original = img['src'] if img else ""
                 img_src = img_src_original
+                if (not img_src or "elementor/thumbs" in img_src) and enlace_de_compra_importado.startswith(base_origen):
+                    _img_ficha = imagen_ficha_chinabay(enlace_de_compra_importado)
+                    if _img_ficha:
+                        img_src = _img_ficha
                 cupon = item.select_one("[data-coupon]")['data-coupon'] if item.select_one("[data-coupon]") else "OFERTA PROMO"
 
                 enviado_desde, enviado_desde_tg = calcular_enviado_desde(
@@ -669,6 +704,32 @@ def sincronizar_productos(remotos):
         except:
             break
 
+    # Productos del mismo proveedor importados desde Telegram (Tel_china.py): no se duplican.
+    telegram_existentes = []
+    if not skip_inventory:
+        pg = 1
+        while True:
+            try:
+                res_t = wcapi.get("products", params={"per_page": 100, "page": pg, "status": "any"}).json()
+                if not isinstance(res_t, list) or not res_t:
+                    break
+                for p in res_t:
+                    meta_t = {m['key']: m['value'] for m in p.get('meta_data', [])}
+                    if str(meta_t.get('importado_de', '')).strip() == "Telegram_Chinabay":
+                        telegram_existentes.append({
+                            "id": p['id'],
+                            "name": normalize_text(str(p['name'])).strip().lower(),
+                            "memoria": normalize_memoria(meta_t.get('memoria', '')),
+                            "capacidad": normalize_memoria(meta_t.get('capacidad', '')),
+                            "tiene_foto": bool(p.get('images')),
+                            "sin_foto": str(meta_t.get('sin_foto', '')) == "1",
+                        })
+                if len(res_t) < 100:
+                    break
+                pg += 1
+            except Exception:
+                break
+
     summary_creados = []
     summary_actualizados = []
     summary_existentes = []
@@ -728,6 +789,26 @@ def sincronizar_productos(remotos):
 
         for remoto in remotos:
             if not remoto['_procesado']:
+                _dup = next((t for t in telegram_existentes
+                             if t['name'] == normalize_text(remoto['name']).strip().lower()
+                             and t['memoria'] == normalize_memoria(remoto['memoria'])
+                             and t['capacidad'] == normalize_memoria(remoto['capacidad'])), None)
+                if _dup:
+                    remoto['_procesado'] = True
+                    print(f"    ⏭️ {remoto['name']} ya existe desde Telegram (ID: {_dup['id']}). No se duplica.", flush=True)
+                    summary_existentes.append({"nombre": remoto['name'], "id": _dup['id']})
+                    if not _dup['tiene_foto'] and remoto.get('image_original') and _imagen_directa_valida(remoto['image_original']):
+                        payload_t = {"images": [{"src": remoto['image_original']}],
+                                     "meta_data": [{"key": "foto_origen", "value": "Chinabay"}]}
+                        if _dup['sin_foto']:
+                            payload_t["status"] = "publish"
+                            payload_t["meta_data"].append({"key": "sin_foto", "value": ""})
+                        try:
+                            rt = wcapi.put(f"products/{_dup['id']}", payload_t)
+                            print(f"    🖼️ FOTO PUESTA (Chinabay) -> {remoto['name']} (ID: {_dup['id']}) HTTP {rt.status_code}", flush=True)
+                        except Exception as e:
+                            print(f"    ⚠️ No se pudo poner la foto a ID {_dup['id']}: {e}", flush=True)
+                    continue
                 id_padre, id_hijo, img_final = gestionar_jerarquia_e_imagen(remoto['marca'], remoto['name'], remoto['image_original'])
                 cats = [{"id": id_padre}] if id_padre else []
                 if id_hijo:
@@ -745,6 +826,7 @@ def sincronizar_productos(remotos):
                     "images": [{"src": img_final}] if img_final else [],
                     "meta_data": [
                         {"key": "importado_de", "value": IMPORTADO_DE_FIJO},
+                        {"key": "foto_origen", "value": "Chinabay"},
                         {"key": "source_url_origen", "value": URL_ORIGEN},
                         {"key": "url_oferta", "value": remoto['url_oferta']},
                         {"key": "enlace_importado", "value": remoto['enlace_de_compra_importado']},

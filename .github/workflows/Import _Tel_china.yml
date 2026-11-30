@@ -60,6 +60,7 @@ jobs:
         AFF_TRADINGSENZHEN: ${{ secrets.AFF_TRADINGSENZHEN }}
         AFF_DHGATE: ${{ secrets.AFF_DHGATE }}
         AFF_ELCORTEINGLES: ${{ secrets.AFF_ELCORTEINGLES }}    
+        SOURCE_URL_CHINABAY: ${{ secrets.SOURCE_URL_CHINABAY }}
         GITHUB_TOKEN: ${{ github.token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
           
