@@ -194,6 +194,62 @@ def _diagnostico_respuesta(r, soup, n_items):
         print(f"   🔎 diagnóstico falló: {type(e).__name__}", flush=True)
 
 
+_DRIVER = None
+
+import atexit
+def _cerrar_navegador():
+    try:
+        if _DRIVER is not None:
+            _DRIVER.quit()
+    except Exception:
+        pass
+atexit.register(_cerrar_navegador)
+
+def _bloqueado(status, texto):
+    t = (texto or "")[:3000].lower()
+    return status in (403, 429, 503) or "just a moment" in t or "enable javascript and cookies" in t
+
+def _navegador():
+    global _DRIVER
+    if _DRIVER is None:
+        from selenium import webdriver
+        from selenium.webdriver.chrome.options import Options
+        opts = Options()
+        for a in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
+                  "--window-size=1400,1000", "--lang=es-ES",
+                  "--disable-blink-features=AutomationControlled"):
+            opts.add_argument(a)
+        opts.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        _DRIVER = webdriver.Chrome(options=opts)
+        _DRIVER.set_page_load_timeout(60)
+    return _DRIVER
+
+def descargar_html(url, headers, timeout=20):
+    """Descarga una página. Si Cloudflare la bloquea, la abre con un navegador real."""
+    status, texto = 0, ""
+    try:
+        r = requests.get(url, headers=headers, timeout=timeout)
+        status, texto = r.status_code, r.text
+    except Exception as e:
+        print(f"   ⚠️ requests falló: {type(e).__name__}", flush=True)
+    if status == 200 and not _bloqueado(status, texto):
+        return status, texto, "requests"
+    try:
+        drv = _navegador()
+        drv.get(url)
+        t0 = time.time()
+        while time.time() - t0 < 40:
+            titulo = (drv.title or "").lower()
+            if "just a moment" not in titulo and "un momento" not in titulo:
+                break
+            time.sleep(2)
+        html = drv.page_source or ""
+        ok = not _bloqueado(200, html)
+        return (200 if ok else 403), html, ("navegador" if ok else "navegador-bloqueado")
+    except Exception as e:
+        print(f"   ⚠️ navegador falló: {type(e).__name__}", flush=True)
+        return status or 0, texto, "error"
+
 def obtener_datos_remotos():
     total_productos = []
     productos_unicos = {}
@@ -205,12 +261,16 @@ def obtener_datos_remotos():
     for idx, url in enumerate(URLS_PAGINAS, 1):
         try:
             print(f"   Scaneando página {idx}...")
-            r = requests.get(url, headers=headers, timeout=20)
-            soup = BeautifulSoup(r.text, 'html.parser')
+            st, html, via = descargar_html(url, headers, timeout=20)
+            soup = BeautifulSoup(html, 'html.parser')
+            if idx <= 2:
+                print(f"   🌐 vía: {via} (HTTP {st})", flush=True)
 
             n_items = len(soup.select("div.product_desc"))
-            if idx <= 2 or n_items == 0 and idx == 3:
-                _diagnostico_respuesta(r, soup, n_items)
+            if n_items == 0 and idx <= 3:
+                class _R: pass
+                _r = _R(); _r.status_code = st; _r.text = html; _r.headers = {}
+                _diagnostico_respuesta(_r, soup, n_items)
 
             for item in soup.select("div.product_desc"):
                 link_tag = item.select_one('h3[itemprop="name"] a')
@@ -244,10 +304,10 @@ def obtener_datos_remotos():
                 p_act = int(float(re.sub(r'[^\d.]', '', p_act_el.get_text(strip=True)))) if p_act_el else 0
 
                 p_reg_el = p_cont.select_one(".regular-price") if p_cont else None
-                p_reg = int(float(re.sub(r'[^\d.]', '', p_reg_el.get_text(strip=True)))) if p_reg_el else int(p_act * 1.1)
+                p_reg = int(float(re.sub(r'[^\d.]', '', p_reg_el.get_text(strip=True)))) if p_reg_el else p_act
 
-                det_r = requests.get(url_imp, headers=headers, timeout=15)
-                det_soup = BeautifulSoup(det_r.text, 'html.parser')
+                _st, _html, _via = descargar_html(url_imp, headers, timeout=15)
+                det_soup = BeautifulSoup(_html, 'html.parser')
                 img = det_soup.find("meta", property="og:image")["content"] if det_soup.find("meta", property="og:image") else ""
 
                 avail_tag = det_soup.select_one("#product-availability, .product-quantities")
