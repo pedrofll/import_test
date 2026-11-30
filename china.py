@@ -2,6 +2,7 @@ import requests
 from bs4 import BeautifulSoup
 from woocommerce import API
 import os
+from imagenes_carpeta import url_imagen_carpeta
 import time
 import re
 import smtplib
@@ -267,6 +268,8 @@ def _imagen_directa_valida(url):
     """Imagen original de la web de Chinabay (no miniatura de Elementor): WordPress la descarga directamente."""
     try:
         host = urlparse(URL_ORIGEN).netloc
+        if url.startswith("https://raw.githubusercontent.com/"):
+            return True
         return bool(host) and host in url and "/wp-content/uploads/" in url and "elementor/thumbs" not in url
     except Exception:
         return False
@@ -600,6 +603,11 @@ def obtener_productos_remotos():
                     _img_ficha = imagen_ficha_chinabay(enlace_de_compra_importado)
                     if _img_ficha:
                         img_src = _img_ficha
+                foto_origen_item = "Chinabay"
+                _img_carpeta = url_imagen_carpeta(nombre_movil_final)
+                if _img_carpeta:
+                    img_src = _img_carpeta
+                    foto_origen_item = "carpeta"
                 cupon = item.select_one("[data-coupon]")['data-coupon'] if item.select_one("[data-coupon]") else "OFERTA PROMO"
 
                 enviado_desde, enviado_desde_tg = calcular_enviado_desde(
@@ -634,6 +642,7 @@ def obtener_productos_remotos():
                     "price": precio_actual,
                     "regular_price": precio_regular,
                     "image_original": img_src,
+                    "foto_origen": foto_origen_item,
                     "url_short": url_oferta,
                     "enlace_de_compra_importado": enlace_de_compra_importado,
                     "url_oferta_sin_acortar": url_oferta_sin_acortar,
@@ -831,7 +840,7 @@ def sincronizar_productos(remotos):
                     "images": [{"src": img_final}] if img_final else [],
                     "meta_data": [
                         {"key": "importado_de", "value": IMPORTADO_DE_FIJO},
-                        {"key": "foto_origen", "value": "Chinabay"},
+                        {"key": "foto_origen", "value": remoto.get("foto_origen", "Chinabay")},
                         {"key": "source_url_origen", "value": URL_ORIGEN},
                         {"key": "url_oferta", "value": remoto['url_oferta']},
                         {"key": "enlace_importado", "value": remoto['enlace_de_compra_importado']},
