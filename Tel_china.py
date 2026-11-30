@@ -370,12 +370,51 @@ def _imagen_phonehouse(nombre: str) -> str:
     return ""
 
 
-def buscar_foto_tienda(nombre: str):
-    """Orden: anuncio ya en la web -> PowerPlanet -> Phone House. Nunca Telegram. Devuelve (url, origen)."""
+def _imagen_anuncio(url: str):
+    """Foto principal de la propia ficha de AliExpress/DHgate. Devuelve (url_imagen, motivo_si_falla)."""
+    if not url:
+        return "", "sin URL"
+    try:
+        r = requests.get(url, timeout=25, headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+            "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+        })
+    except Exception as e:
+        return "", f"error de red {type(e).__name__}"
+    if r.status_code != 200:
+        return "", f"HTTP {r.status_code}"
+    html = r.text or ""
+    candidatos = []
+    for patron in (r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)',
+                   r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
+                   r'<meta[^>]+name=["\']twitter:image["\'][^>]+content=["\']([^"\']+)',
+                   r'"imagePathList"\s*:\s*\[\s*"([^"]+)"',
+                   r'"image"\s*:\s*"(https?:[^"]+)"'):
+        m = re.search(patron, html, flags=re.I)
+        if m:
+            candidatos.append(m.group(1))
+    for c in candidatos:
+        c = c.replace("\\/", "/").strip()
+        if c.startswith("//"):
+            c = "https:" + c
+        if not c.startswith("http"):
+            continue
+        # quitar el sufijo de miniatura de AliExpress (_220x220.jpg, _640x640.jpg_.webp...)
+        c = re.sub(r"(\.(?:jpg|jpeg|png|webp))_\d{2,4}x\d{2,4}.*$", r"\1", c) if "alicdn" in c else c
+        return c, ""
+    return "", "la ficha no trae imagen (bloqueo o página sin datos)"
+
+
+def buscar_foto_tienda(nombre: str, url_anuncio: str = "", fuente: str = ""):
+    """Orden: anuncio ya en la web -> PowerPlanet -> Phone House -> ficha de AliExpress/DHgate. Nunca Telegram."""
     for origen, fn in (("web", _imagen_web), ("PowerPlanet", _imagen_powerplanet), ("Phone House", _imagen_phonehouse)):
         u = fn(nombre)
         if u:
             return u, origen
+    u, motivo = _imagen_anuncio(url_anuncio)
+    if u:
+        return u, (fuente or "anuncio")
+    print(f"    ↳ foto del anuncio no disponible: {motivo}")
     return "", ""
 
 
@@ -909,7 +948,7 @@ async def main():
 
         foto_origen = "categoría" if imagen_subcategoria else ""
         if not imagen_subcategoria:
-            imagen_subcategoria, foto_origen = buscar_foto_tienda(nombre)
+            imagen_subcategoria, foto_origen = buscar_foto_tienda(nombre, url_importada_sin_afiliado, fuente)
         foto_tg = ""  # las fotos de Telegram no se usan
 
         # --- LOGS DETALLADOS (guardados a fichero) ---
