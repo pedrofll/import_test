@@ -925,6 +925,15 @@ async def main():
                     print(f"❌ Error actualizando {nombre} (ID: {exist_id}): {e}")
                 continue
             else:
+                # Si el anuncio ya existía sin imagen y hoy tenemos la foto del mensaje, se la añadimos.
+                if not producto_existente_match.get("images") and (foto_tg or imagen_subcategoria):
+                    try:
+                        wcapi.put(f"products/{exist_id}", {"images": [{"src": imagen_subcategoria or foto_tg}]})
+                        print(f"🖼️ FOTO AÑADIDA -> {nombre} (ID: {exist_id})")
+                        summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["imagen añadida"], "vars_match": {}})
+                        continue
+                    except Exception as e:
+                        print(f"⚠️ No se pudo añadir la foto a {nombre} (ID: {exist_id}): {e}")
                 print(f"⏭️ El producto '{nombre}' ya existe. Sin cambios.")
                 summary_ignorados.append({"nombre": producto_existente_match["name"], "id": exist_id})
                 continue
