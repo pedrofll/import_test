@@ -173,6 +173,27 @@ def resolver_jerarquia(nombre_completo, cache_categorias):
     return id_cat_padre, id_cat_hijo
 
 # --- FASE 1: SCRAPING ---
+def _diagnostico_respuesta(r, soup, n_items):
+    """Pistas sobre qué devuelve la tienda (sin imprimir direcciones ni secretos)."""
+    try:
+        titulo = soup.title.get_text(strip=True)[:80] if soup.title else ""
+        print(f"   🔎 HTTP {r.status_code} · {len(r.text)} bytes · server={r.headers.get('server','?')} · título='{titulo}' · div.product_desc={n_items}", flush=True)
+        for sel in ["article.product-miniature", "div.product-miniature", "h3[itemprop=name]", "h3.product-title", ".product-title", "div.thumbnail-container", "div.product_desc", "[itemprop=name]"]:
+            print(f"   🔎 {sel}: {len(soup.select(sel))}", flush=True)
+        if n_items == 0:
+            bloqueo = any(k in r.text.lower() for k in ["cloudflare", "captcha", "just a moment", "access denied", "enable javascript"])
+            print(f"   🔎 posible bloqueo/JS: {bloqueo}", flush=True)
+            h = soup.select_one("article, .product-miniature, h3 a, h2 a")
+            if h is not None:
+                import re as _re
+                frag = _re.sub(r'(href|src|data-[a-z-]+)="[^"]*"', r'\1="…"', str(h))[:600]
+                print("   🔎 FRAGMENTO:", frag, flush=True)
+            else:
+                print("   🔎 TEXTO:", soup.get_text(" ", strip=True)[:300], flush=True)
+    except Exception as e:
+        print(f"   🔎 diagnóstico falló: {type(e).__name__}", flush=True)
+
+
 def obtener_datos_remotos():
     total_productos = []
     productos_unicos = {}
@@ -186,6 +207,10 @@ def obtener_datos_remotos():
             print(f"   Scaneando página {idx}...")
             r = requests.get(url, headers=headers, timeout=20)
             soup = BeautifulSoup(r.text, 'html.parser')
+
+            n_items = len(soup.select("div.product_desc"))
+            if idx <= 2 or n_items == 0 and idx == 3:
+                _diagnostico_respuesta(r, soup, n_items)
 
             for item in soup.select("div.product_desc"):
                 link_tag = item.select_one('h3[itemprop="name"] a')
