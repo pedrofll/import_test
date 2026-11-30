@@ -312,7 +312,7 @@ def _mismo_modelo(candidato: str, nombre: str) -> bool:
 def _imagen_web(nombre: str) -> str:
     """Foto de un anuncio del mismo modelo ya publicado en la web (de otra tienda, no de Telegram)."""
     try:
-        res = wcapi.get("products", params={"search": nombre, "per_page": 20, "status": "publish"})
+        res = wcapi.get("products", params={"search": _norm_modelo(nombre) or nombre, "per_page": 50, "status": "publish"})
         if res.status_code != 200:
             return ""
         for p in res.json():
