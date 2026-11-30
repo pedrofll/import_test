@@ -224,16 +224,78 @@ def _navegador():
         _DRIVER.set_page_load_timeout(60)
     return _DRIVER
 
+_EUR = None  # None = sin comprobar, True = la tienda muestra euros, False = no se pudo fijar
+
+def _precio_en_euros(html):
+    try:
+        el = BeautifulSoup(html, 'html.parser').select_one("article.product-miniature .price, .product-price-and-shipping .price, .current-price .price")
+        t = el.get_text(strip=True) if el else ""
+        return ("€" in t or "EUR" in t.upper()) and "$" not in t
+    except Exception:
+        return False
+
+def _parse_precio(txt):
+    """Convierte '€1,942.27' o '1.942,27 €' en entero. No admite dólares: eso se filtra antes."""
+    t = re.sub(r'[^\d.,]', '', txt or "")
+    if not t:
+        return 0
+    if "," in t and "." in t:
+        if t.rfind(",") > t.rfind("."):
+            t = t.replace(".", "").replace(",", ".")
+        else:
+            t = t.replace(",", "")
+    elif "," in t:
+        partes = t.split(",")
+        t = t.replace(",", "") if len(partes[-1]) == 3 else t.replace(",", ".")
+    try:
+        return int(float(t))
+    except ValueError:
+        return 0
+
+def _fijar_euro(url_pagina):
+    """Pide a la tienda que muestre los precios en euros (la cookie de moneda queda en el navegador)."""
+    global _EUR
+    drv = _navegador()
+    soup = BeautifulSoup(drv.page_source or "", 'html.parser')
+    candidatos, vistas = [], []
+    for a in soup.select('a[href*="id_currency"]'):
+        txt = a.get_text(" ", strip=True)
+        vistas.append(txt[:12])
+        if "€" in txt or "EUR" in txt.upper() or "EURO" in txt.upper():
+            candidatos.append(a.get("href"))
+    for o in soup.select('option[value*="id_currency"]'):
+        txt = o.get_text(" ", strip=True)
+        vistas.append(txt[:12])
+        if "€" in txt or "EUR" in txt.upper():
+            candidatos.append(o.get("value"))
+    sep = "&" if "?" in url_pagina else "?"
+    for n in range(1, 8):
+        candidatos.append(f"{url_pagina}{sep}SubmitCurrency=1&id_currency={n}")
+    for href in candidatos:
+        try:
+            drv.get(href)
+            time.sleep(2)
+            if _precio_en_euros(drv.page_source or ""):
+                _EUR = True
+                print("   💱 Moneda fijada en euros", flush=True)
+                return True
+        except Exception:
+            continue
+    _EUR = False
+    print(f"   💱 No se pudo fijar euros. Monedas detectadas: {sorted(set(vistas))}", flush=True)
+    return False
+
 def descargar_html(url, headers, timeout=20):
     """Descarga una página. Si Cloudflare la bloquea, la abre con un navegador real."""
     status, texto = 0, ""
-    try:
-        r = requests.get(url, headers=headers, timeout=timeout)
-        status, texto = r.status_code, r.text
-    except Exception as e:
-        print(f"   ⚠️ requests falló: {type(e).__name__}", flush=True)
-    if status == 200 and not _bloqueado(status, texto):
-        return status, texto, "requests"
+    if _DRIVER is None:
+        try:
+            r = requests.get(url, headers=headers, timeout=timeout)
+            status, texto = r.status_code, r.text
+        except Exception as e:
+            print(f"   ⚠️ requests falló: {type(e).__name__}", flush=True)
+        if status == 200 and not _bloqueado(status, texto) and _precio_en_euros(texto):
+            return status, texto, "requests"
     try:
         drv = _navegador()
         drv.get(url)
@@ -244,6 +306,14 @@ def descargar_html(url, headers, timeout=20):
                 break
             time.sleep(2)
         html = drv.page_source or ""
+        if _EUR is None and not _bloqueado(200, html) and "/en/" in url:
+            if not _precio_en_euros(html):
+                _fijar_euro(url)
+                drv.get(url)
+                time.sleep(2)
+                html = drv.page_source or ""
+            else:
+                globals()["_EUR"] = True
         ok = not _bloqueado(200, html)
         return (200 if ok else 403), html, ("navegador" if ok else "navegador-bloqueado")
     except Exception as e:
@@ -252,6 +322,7 @@ def descargar_html(url, headers, timeout=20):
 
 def obtener_datos_remotos():
     _dbg = {"n": 0}
+    _omitidos_moneda = {"n": 0}
     total_productos = []
     productos_unicos = {}
     hoy = datetime.now().strftime("%d/%m/%Y")
@@ -311,10 +382,16 @@ def obtener_datos_remotos():
                 else:
                     p_cont = item.find_next_sibling("div", class_="product-price-and-shipping") or item.parent.select_one(".product-price-and-shipping")
                 p_act_el = p_cont.select_one(".price") if p_cont else item.parent.select_one(".price")
-                p_act = int(float(re.sub(r'[^\d.]', '', p_act_el.get_text(strip=True)))) if p_act_el else 0
+                _txt_act = p_act_el.get_text(strip=True) if p_act_el else ""
+                if "$" in _txt_act and "€" not in _txt_act:
+                    _omitidos_moneda["n"] += 1
+                    continue
+                p_act = _parse_precio(_txt_act)
 
                 p_reg_el = p_cont.select_one(".regular-price") if p_cont else None
-                p_reg = int(float(re.sub(r'[^\d.]', '', p_reg_el.get_text(strip=True)))) if p_reg_el else p_act
+                p_reg = _parse_precio(p_reg_el.get_text(strip=True)) if p_reg_el else p_act
+                if p_reg < p_act:
+                    p_reg = p_act
 
                 _st, _html, _via = descargar_html(url_imp, headers, timeout=15)
                 det_soup = BeautifulSoup(_html, 'html.parser')
@@ -360,6 +437,8 @@ def obtener_datos_remotos():
             continue
 
     remotos_unicos = list(productos_unicos.values())
+    if _omitidos_moneda["n"]:
+        print(f"   ⛔ Omitidos por estar el precio en dólares: {_omitidos_moneda['n']}", flush=True)
     print(f"   ✅ Total productos encontrados: {len(total_productos)}")
     print(f"   ✅ Total productos únicos: {len(remotos_unicos)}")
     return remotos_unicos
