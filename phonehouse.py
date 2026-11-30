@@ -288,18 +288,20 @@ def extraer_nombre_memoria_capacidad(titulo: str):
         else:
             capacidad = f"{m_cap.group(2)}TB"
 
-    # RAM
+    # RAM. Si el título trae "12GB (6GB hasta 6GB ampl.)", la cifra grande suma RAM virtual:
+    # la memoria real es la que va entre paréntesis.
+    m_virtual = re.search(r"\b\d{1,2}\s*GB\s*\(\s*(3|4|6|8|12|16)\s*GB\b[^)]*?(?:hasta|ampl)", t, flags=re.I)
     m_ram = re.search(r"\b(3|4|6|8|12|16)\s*GB(?:\s*RAM)?\b", t, flags=re.I)
-    memoria = f"{m_ram.group(1)}GB" if m_ram else ""
+    if m_virtual:
+        memoria = f"{m_virtual.group(1)}GB"
+    else:
+        memoria = f"{m_ram.group(1)}GB" if m_ram else ""
 
-    # Nombre
-    cut_positions = []
-    if m_cap:
-        cut_positions.append(m_cap.start())
-    if m_ram:
-        cut_positions.append(m_ram.start())
+    # Nombre: se corta en la primera cifra de GB (sea RAM, RAM total o capacidad)
+    m_any = re.search(r"\b\d{1,4}\s*(?:GB|TB)\b", t, flags=re.I)
+    cut_positions = [m.start() for m in (m_cap, m_ram, m_any) if m]
     cut = min(cut_positions) if cut_positions else len(t)
-    nombre = t[:cut].strip()
+    nombre = t[:cut].strip(" (-")
     return normalize_spaces(nombre), capacidad, memoria
 
 def extraer_specs_ram_cap(soup: BeautifulSoup):
@@ -1397,6 +1399,9 @@ def sincronizar(remotos):
                     cambios.append(f'precio_actual: {p_acf}€ -> {r["precio_actual"]}€')
                 if r.get("precio_original") and r["precio_original"] != p_orig_acf:
                     cambios.append(f'precio_original: {p_orig_acf}€ -> {r["precio_original"]}€')
+                corregir_texto = (match.get("nombre", "") != r["nombre"]) or (match["meta"].get("memoria", "") != r["memoria"])
+                if corregir_texto:
+                    cambios.append(f'nombre/memoria: {match.get("nombre","")} {match["meta"].get("memoria","")} -> {r["nombre"]} {r["memoria"]}')
 
                 if cambios:
                     print(f'🔄 ACTUALIZANDO: {r["nombre"]} ({", ".join(cambios)})', flush=True)
@@ -1407,8 +1412,12 @@ def sincronizar(remotos):
                             "meta_data": [
                                 {"key": "precio_actual", "value": str(r["precio_actual"])},
                                 {"key": "precio_original", "value": str(r["precio_original"])},
+                                {"key": "memoria", "value": r["memoria"]},
+                                {"key": "nombre_movil_final", "value": r["nombre"]},
                             ],
                         }
+                        if corregir_texto:
+                            payload["name"] = r["nombre"]
                         wcapi.put(f'products/{match["id"]}', payload)
                         summary_actualizados.append({"nombre": r["nombre"], "id": match["id"], "cambios": cambios})
                     except Exception as e:
