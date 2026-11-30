@@ -382,16 +382,21 @@ def _imagen_chinabay(nombre: str) -> str:
             re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', html or "", flags=re.I)
         return m.group(1).strip() if m else ""
 
+    motivo_ficha = ""
+    slug = ""
     try:
         slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode().lower()).strip("-")
         slug = re.sub(r"-(5g|4g)$", "", slug)
         if slug:
             r = requests.get(f"https://chinabay.es/ofertas/smartphone/{slug}/", headers=hdr, timeout=20)
+            motivo_ficha = f"ficha HTTP {r.status_code}"
             if r.status_code == 200:
                 u = og(r.text)
+                motivo_ficha = "ficha sin og:image válida"
                 if u.startswith("http") and "uploads" in u:
                     return u
         r = requests.get("https://chinabay.es/", params={"s": nombre}, headers=hdr, timeout=20)
+        print(f"    ↳ Chinabay: {motivo_ficha if slug else 'sin slug'} | buscador HTTP {r.status_code}")
         if r.status_code == 200:
             soup = BeautifulSoup(r.text, "html.parser")
             for a_ in soup.select("a[href*='/oferta']"):
@@ -401,8 +406,8 @@ def _imagen_chinabay(nombre: str) -> str:
                     src = img.get("data-src") or img.get("src") or ""
                     if src.startswith("http") and "uploads" in src:
                         return re.sub(r"-\d{2,4}x\d{2,4}(\.\w+)$", r"\1", src)
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"    ↳ Chinabay: error {type(e).__name__}")
     return ""
 
 
