@@ -251,6 +251,7 @@ def descargar_html(url, headers, timeout=20):
         return status or 0, texto, "error"
 
 def obtener_datos_remotos():
+    _dbg = {"n": 0}
     total_productos = []
     productos_unicos = {}
     hoy = datetime.now().strftime("%d/%m/%Y")
@@ -266,14 +267,20 @@ def obtener_datos_remotos():
             if idx <= 2:
                 print(f"   🌐 vía: {via} (HTTP {st})", flush=True)
 
-            n_items = len(soup.select("div.product_desc"))
+            n_items = len(soup.select("article.product-miniature")) or len(soup.select("div.product_desc"))
             if n_items == 0 and idx <= 3:
                 class _R: pass
                 _r = _R(); _r.status_code = st; _r.text = html; _r.headers = {}
                 _diagnostico_respuesta(_r, soup, n_items)
 
-            for item in soup.select("div.product_desc"):
-                link_tag = item.select_one('h3[itemprop="name"] a')
+            tarjetas = soup.select("article.product-miniature") or soup.select("div.product_desc")
+            for item in tarjetas:
+                link_tag = item.select_one('h3.product-title a, h3[itemprop="name"] a')
+                if idx == 1 and _dbg["n"] < 4 and link_tag:
+                    _dbg["n"] += 1
+                    _p = item.select_one(".price")
+                    _g = item.select_one(".regular-price")
+                    print(f"   🔎 TARJETA: título='{link_tag.get_text(' ', strip=True)[:90]}' · precio='{_p.get_text(strip=True) if _p else None}' · anterior='{_g.get_text(strip=True) if _g else None}'", flush=True)
                 if not link_tag or " - " not in link_tag.text:
                     continue
 
@@ -299,7 +306,10 @@ def obtener_datos_remotos():
                 else:
                     capacidad = cap_raw.replace("B", "GB") if cap_raw.endswith("B") else f"{cap_raw}GB"
 
-                p_cont = item.find_next_sibling("div", class_="product-price-and-shipping") or item.parent.select_one(".product-price-and-shipping")
+                if item.name == "article":
+                    p_cont = item
+                else:
+                    p_cont = item.find_next_sibling("div", class_="product-price-and-shipping") or item.parent.select_one(".product-price-and-shipping")
                 p_act_el = p_cont.select_one(".price") if p_cont else item.parent.select_one(".price")
                 p_act = int(float(re.sub(r'[^\d.]', '', p_act_el.get_text(strip=True)))) if p_act_el else 0
 
