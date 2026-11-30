@@ -635,7 +635,16 @@ def enviar_email(asunto: str, cuerpo: str) -> None:
 async def gestionar_obsoletos():
     print("\n🔍 INICIANDO GESTIÓN DE OBSOLETOS (Filtro: Telegram_Chinabay)...")
     try:
-        productos = wcapi.get("products", params={"per_page": 100}).json()
+        productos = []
+        pagina = 1
+        while True:
+            lote = wcapi.get("products", params={"per_page": 100, "page": pagina}).json()
+            if not isinstance(lote, list) or not lote:
+                break
+            productos.extend(lote)
+            if len(lote) < 100:
+                break
+            pagina += 1
         for p in productos:
             p_id = p["id"]
             p_nombre = p["name"]
@@ -685,6 +694,14 @@ async def main():
         texto_elem = msg.find("div", class_="tgme_widget_message_text")
         if not texto_elem:
             continue
+
+        # Foto del mensaje de Telegram (viene como background-image en el enlace de la foto)
+        foto_tg = ""
+        foto_elem = msg.find("a", class_="tgme_widget_message_photo_wrap")
+        if foto_elem:
+            m_foto = re.search(r"url\(['\"]?(https?://[^'\")]+)", foto_elem.get("style", ""))
+            if m_foto:
+                foto_tg = m_foto.group(1)
 
         res_data = extraer_datos(texto_elem.get_text(separator="\n"))
         if res_data in ["SKIP_TABLET", "SKIP_SPECS"] or not res_data:
@@ -808,7 +825,7 @@ async def main():
         print(f"6) Precio actual: {precio_actual}")
         print(f"7) Precio original: {precio_original}")
         print(f"8) Código de descuento: {codigo_de_descuento}")
-        print(f"10) Imagen (subcategoría Woo): {'SI' if imagen_subcategoria else 'NO'}")
+        print(f"10) Imagen (subcategoría Woo): {'SI' if imagen_subcategoria else 'NO'} | foto del mensaje: {'SI' if foto_tg else 'NO'}")
         if imagen_subcategoria:
             print(f"10b) Imagen fichero: {_safe_filename_from_url(imagen_subcategoria)}")
         print(f"11) Enlace Importado: {enlace_de_compra_importado}")
@@ -848,7 +865,7 @@ async def main():
             "external_url": url_oferta or url_sin_acortar_con_mi_afiliado or url_importada_sin_afiliado,
             "button_text": f"Comprar en {fuente}",
             "categories": [{"id": id_padre}, {"id": id_hijo}],
-            "images": [{"src": imagen_subcategoria}] if imagen_subcategoria else [],
+            "images": [{"src": imagen_subcategoria or foto_tg}] if (imagen_subcategoria or foto_tg) else [],
             "meta_data": [
                 {"key": "memoria", "value": memoria},
                 {"key": "capacidad", "value": capacidad},
