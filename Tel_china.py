@@ -284,6 +284,25 @@ def obtener_o_crear_categoria_con_imagen(nombre_cat, parent_id=0):
         return 0, ""
 
 
+def buscar_imagen_de_modelo_existente(nombre: str) -> str:
+    """Busca en la propia web un anuncio del mismo modelo (de otra tienda) con foto y devuelve esa foto."""
+    try:
+        clave = re.sub(r"\s+", " ", str(nombre or "")).strip().lower()
+        if not clave:
+            return ""
+        res = wcapi.get("products", params={"search": nombre, "per_page": 20, "status": "publish"})
+        if res.status_code != 200:
+            return ""
+        for p in res.json():
+            if re.sub(r"\s+", " ", str(p.get("name", ""))).strip().lower().startswith(clave) and p.get("images"):
+                src = p["images"][0].get("src", "")
+                if src:
+                    return src
+    except Exception:
+        pass
+    return ""
+
+
 def _normalizar_espacios_nombre(s: str) -> str:
     return re.sub(r"\s+", " ", str(s or "")).strip()
 
@@ -811,6 +830,9 @@ async def main():
         marca = marca_normalizada
         id_padre, _ = obtener_o_crear_categoria_con_imagen(marca)
         id_hijo, imagen_subcategoria = obtener_o_crear_categoria_con_imagen(nombre, id_padre)
+
+        if not imagen_subcategoria:
+            imagen_subcategoria = buscar_imagen_de_modelo_existente(nombre)
 
         # --- LOGS DETALLADOS (guardados a fichero) ---
         print("# --- LOGS DETALLADOS SOLICITADOS ---")
