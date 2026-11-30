@@ -376,7 +376,15 @@ def _imagen_phonehouse(nombre: str) -> str:
 
 def _imagen_chinabay(nombre: str) -> str:
     """Foto de la oferta del mismo modelo en chinabay.es (ficha /ofertas/smartphone/<modelo>/ o buscador)."""
-    hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
+    # Mismo acceso que usa china.py: la dirección sale del secreto SOURCE_URL_CHINABAY.
+    hdr = {"User-Agent": "Mozilla/5.0"}
+    base = "https://chinabay.es"
+    try:
+        _u = urllib.parse.urlparse(os.environ.get("SOURCE_URL_CHINABAY", "").strip())
+        if _u.scheme and _u.netloc:
+            base = f"{_u.scheme}://{_u.netloc}"
+    except Exception:
+        pass
 
     def og(html):
         m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', html or "", flags=re.I) or \
@@ -389,14 +397,14 @@ def _imagen_chinabay(nombre: str) -> str:
         slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode().lower()).strip("-")
         slug = re.sub(r"-(5g|4g)$", "", slug)
         if slug:
-            r = requests.get(f"https://chinabay.es/ofertas/smartphone/{slug}/", headers=hdr, timeout=20)
+            r = requests.get(f"{base}/ofertas/smartphone/{slug}/", headers=hdr, timeout=20)
             motivo_ficha = f"ficha HTTP {r.status_code}"
             if r.status_code == 200:
                 u = og(r.text)
                 motivo_ficha = "ficha sin og:image válida"
                 if u.startswith("http") and "uploads" in u:
                     return u
-        r = requests.get("https://chinabay.es/", params={"s": nombre}, headers=hdr, timeout=20)
+        r = requests.get(f"{base}/", params={"s": nombre}, headers=hdr, timeout=20)
         print(f"    ↳ Chinabay: {motivo_ficha if slug else 'sin slug'} | buscador HTTP {r.status_code}")
         if r.status_code == 200:
             soup = BeautifulSoup(r.text, "html.parser")
@@ -408,7 +416,7 @@ def _imagen_chinabay(nombre: str) -> str:
                     if src.startswith("http") and "uploads" in src:
                         return re.sub(r"-\d{2,4}x\d{2,4}(\.\w+)$", r"\1", src)
     except Exception as e:
-        print(f"    ↳ Chinabay: error {type(e).__name__}")
+        print(f"    ↳ Chinabay: error {type(e).__name__}: {str(e)[:150]}")
     return ""
 
 
@@ -1009,6 +1017,24 @@ async def main():
                 producto_existente_match = prod_existente
                 break
 
+
+        # Mismo proveedor que china.py (importado_de = https://chinabay.es): no se duplica.
+        if producto_existente_match is None:
+            _dup_cb = None
+            for prod_existente in check_exists:
+                _m = {m["key"]: m["value"] for m in prod_existente.get("meta_data", [])}
+                if (
+                    str(_m.get("importado_de", "")).strip() == "https://chinabay.es"
+                    and limpiar_prefijo_nombre(prod_existente["name"]).strip().lower() == limpiar_prefijo_nombre(nombre).strip().lower()
+                    and str(_m.get("memoria", "")).strip() == str(memoria).strip()
+                    and str(_m.get("capacidad", "")).strip() == str(capacidad).strip()
+                ):
+                    _dup_cb = prod_existente
+                    break
+            if _dup_cb is not None:
+                print(f"⏭️ '{nombre}' ya existe desde chinabay.es (ID: {_dup_cb['id']}). No se duplica.")
+                summary_ignorados.append({"nombre": _dup_cb["name"], "id": _dup_cb["id"]})
+                continue
 
         # limpiar afiliado original y reconstruir canonical si aplica
         url_importada_sin_afiliado = limpiar_url_segun_fuente(url_oferta_sin_acortar)
