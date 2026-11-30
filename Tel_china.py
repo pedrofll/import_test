@@ -284,23 +284,99 @@ def obtener_o_crear_categoria_con_imagen(nombre_cat, parent_id=0):
         return 0, ""
 
 
-def buscar_imagen_de_modelo_existente(nombre: str) -> str:
-    """Busca en la propia web un anuncio del mismo modelo (de otra tienda) con foto y devuelve esa foto."""
+_SUFIJOS_MODELO = {"pro", "ultra", "plus", "max", "s", "lite", "fe", "power", "play", "mini", "neo", "edge", "note", "x"}
+
+
+def _norm_modelo(t: str) -> str:
+    t = unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode().lower()
+    t = re.sub(r"\b\d{1,4}\s*(gb|tb)\b", " ", t)
+    t = re.sub(r"\b(5g|4g|smartphone|movil|libre)\b", " ", t)
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def _mismo_modelo(candidato: str, nombre: str) -> bool:
+    """Mismo modelo exacto: el candidato empieza por el nombre y no añade sufijos (Pro, Ultra, S...)."""
+    c, n = _norm_modelo(candidato), _norm_modelo(nombre)
+    if not n or not c:
+        return False
+    n_tokens = n.split()
+    c_tokens = c.split()
+    # el nombre puede llevar marca delante en el candidato (p. ej. 'xiaomi poco x8')
+    for ini in range(0, min(3, len(c_tokens) - len(n_tokens) + 1)):
+        if c_tokens[ini:ini + len(n_tokens)] == n_tokens:
+            resto = c_tokens[ini + len(n_tokens):]
+            return not (resto and resto[0] in _SUFIJOS_MODELO)
+    return False
+
+
+def _imagen_web(nombre: str) -> str:
+    """Foto de un anuncio del mismo modelo ya publicado en la web (de otra tienda, no de Telegram)."""
     try:
-        clave = re.sub(r"\s+", " ", str(nombre or "")).strip().lower()
-        if not clave:
-            return ""
         res = wcapi.get("products", params={"search": nombre, "per_page": 20, "status": "publish"})
         if res.status_code != 200:
             return ""
         for p in res.json():
-            if re.sub(r"\s+", " ", str(p.get("name", ""))).strip().lower().startswith(clave) and p.get("images"):
-                src = p["images"][0].get("src", "")
-                if src:
+            origen = ""
+            for m in p.get("meta_data", []) or []:
+                if m.get("key") == "importado_de":
+                    origen = str(m.get("value", ""))
+            if "telegram" in origen.lower():
+                continue
+            if _mismo_modelo(p.get("name", ""), nombre) and p.get("images"):
+                return p["images"][0].get("src", "") or ""
+    except Exception:
+        pass
+    return ""
+
+
+def _imagen_powerplanet(nombre: str) -> str:
+    try:
+        r = requests.get("https://www.powerplanetonline.com/es/buscar",
+                         params={"controller": "search", "s": nombre},
+                         headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+        if r.status_code != 200:
+            return ""
+        soup = BeautifulSoup(r.text, "html.parser")
+        for art in soup.select("article, .product-miniature, .js-product-miniature"):
+            titulo = art.select_one("h2, h3, .product-title, a[title]")
+            img = art.select_one("img")
+            if not titulo or not img:
+                continue
+            t = titulo.get("title") or titulo.get_text(" ", strip=True)
+            if _mismo_modelo(t, nombre):
+                src = img.get("data-full-size-image-url") or img.get("data-original") or img.get("data-src") or img.get("src") or ""
+                if src.startswith("http"):
                     return src
     except Exception:
         pass
     return ""
+
+
+def _imagen_phonehouse(nombre: str) -> str:
+    try:
+        r = requests.get("https://www.phonehouse.es/api/io/_v/api/intelligent-search/product_search",
+                         params={"query": nombre, "count": 10, "page": 1},
+                         headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"}, timeout=20)
+        if r.status_code != 200:
+            return ""
+        for prod in r.json().get("products", []) or []:
+            if _mismo_modelo(prod.get("productName", ""), nombre):
+                for it in prod.get("items") or []:
+                    for im in it.get("images") or []:
+                        if im.get("imageUrl"):
+                            return im["imageUrl"]
+    except Exception:
+        pass
+    return ""
+
+
+def buscar_foto_tienda(nombre: str):
+    """Orden: anuncio ya en la web -> PowerPlanet -> Phone House. Nunca Telegram. Devuelve (url, origen)."""
+    for origen, fn in (("web", _imagen_web), ("PowerPlanet", _imagen_powerplanet), ("Phone House", _imagen_phonehouse)):
+        u = fn(nombre)
+        if u:
+            return u, origen
+    return "", ""
 
 
 def _normalizar_espacios_nombre(s: str) -> str:
@@ -831,8 +907,10 @@ async def main():
         id_padre, _ = obtener_o_crear_categoria_con_imagen(marca)
         id_hijo, imagen_subcategoria = obtener_o_crear_categoria_con_imagen(nombre, id_padre)
 
+        foto_origen = "categoría" if imagen_subcategoria else ""
         if not imagen_subcategoria:
-            imagen_subcategoria = buscar_imagen_de_modelo_existente(nombre)
+            imagen_subcategoria, foto_origen = buscar_foto_tienda(nombre)
+        foto_tg = ""  # las fotos de Telegram no se usan
 
         # --- LOGS DETALLADOS (guardados a fichero) ---
         print("# --- LOGS DETALLADOS SOLICITADOS ---")
@@ -847,7 +925,7 @@ async def main():
         print(f"6) Precio actual: {precio_actual}")
         print(f"7) Precio original: {precio_original}")
         print(f"8) Código de descuento: {codigo_de_descuento}")
-        print(f"10) Imagen (subcategoría Woo): {'SI' if imagen_subcategoria else 'NO'} | foto del mensaje: {'SI' if foto_tg else 'NO'}")
+        print(f"10) Imagen (subcategoría Woo): {'SI' if imagen_subcategoria else 'NO'} | origen: {foto_origen or 'ninguna'}")
         if imagen_subcategoria:
             print(f"10b) Imagen fichero: {_safe_filename_from_url(imagen_subcategoria)}")
         print(f"11) Enlace Importado: {enlace_de_compra_importado}")
@@ -887,7 +965,7 @@ async def main():
             "external_url": url_oferta or url_sin_acortar_con_mi_afiliado or url_importada_sin_afiliado,
             "button_text": f"Comprar en {fuente}",
             "categories": [{"id": id_padre}, {"id": id_hijo}],
-            "images": [{"src": imagen_subcategoria or foto_tg}] if (imagen_subcategoria or foto_tg) else [],
+            "images": [{"src": imagen_subcategoria}] if imagen_subcategoria else [],
             "meta_data": [
                 {"key": "memoria", "value": memoria},
                 {"key": "capacidad", "value": capacidad},
@@ -947,27 +1025,41 @@ async def main():
                     print(f"❌ Error actualizando {nombre} (ID: {exist_id}): {e}")
                 continue
             else:
-                # Si el anuncio ya existía sin imagen y hoy tenemos la foto del mensaje, se la añadimos.
-                if not producto_existente_match.get("images") and (foto_tg or imagen_subcategoria):
+                # Fotos: nunca de Telegram. Si la actual no viene de una tienda (sin marca 'foto_origen'),
+                # se sustituye por la de tienda o se retira si no hay ninguna.
+                metas_exist = {m.get("key"): m.get("value") for m in (producto_existente_match.get("meta_data") or [])}
+                tiene_foto = bool(producto_existente_match.get("images"))
+                foto_de_tienda = bool(metas_exist.get("foto_origen"))
+                payload_foto = None
+                if imagen_subcategoria and (not tiene_foto or not foto_de_tienda):
+                    payload_foto = {"images": [{"src": imagen_subcategoria}], "meta_data": [{"key": "foto_origen", "value": foto_origen}]}
+                    msg_ok = f"🖼️ FOTO PUESTA ({foto_origen}) -> {nombre} (ID: {exist_id})"
+                elif not imagen_subcategoria and tiene_foto and not foto_de_tienda:
+                    payload_foto = {"images": []}
+                    msg_ok = f"🧹 FOTO DE TELEGRAM RETIRADA (sin foto de tienda disponible) -> {nombre} (ID: {exist_id})"
+                if payload_foto is not None:
                     try:
-                        res_foto = wcapi.put(f"products/{exist_id}", {"images": [{"src": imagen_subcategoria or foto_tg}]})
+                        res_foto = wcapi.put(f"products/{exist_id}", payload_foto)
                         cuerpo = {}
                         try:
                             cuerpo = res_foto.json()
                         except Exception:
                             pass
-                        if res_foto.status_code in (200, 201) and cuerpo.get("images"):
-                            print(f"🖼️ FOTO AÑADIDA -> {nombre} (ID: {exist_id})")
-                            summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["imagen añadida"], "vars_match": {}})
+                        ok = res_foto.status_code in (200, 201) and (bool(cuerpo.get("images")) == bool(payload_foto["images"]))
+                        if ok:
+                            print(msg_ok)
+                            summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["imagen actualizada"], "vars_match": {}})
                         else:
-                            host_foto = (imagen_subcategoria or foto_tg).split("/")[2] if (imagen_subcategoria or foto_tg).count("/") >= 2 else ""
-                            print(f"⚠️ FOTO NO AÑADIDA -> {nombre} (ID: {exist_id}) HTTP {res_foto.status_code} | host foto: {host_foto} | respuesta: {(res_foto.text or '')[:300]}")
+                            print(f"⚠️ FOTO NO ACTUALIZADA -> {nombre} (ID: {exist_id}) HTTP {res_foto.status_code} | {(res_foto.text or '')[:300]}")
                         continue
                     except Exception as e:
-                        print(f"⚠️ No se pudo añadir la foto a {nombre} (ID: {exist_id}): {e}")
+                        print(f"⚠️ No se pudo actualizar la foto de {nombre} (ID: {exist_id}): {e}")
                 print(f"⏭️ El producto '{nombre}' ya existe. Sin cambios.")
                 summary_ignorados.append({"nombre": producto_existente_match["name"], "id": exist_id})
                 continue
+
+        if imagen_subcategoria and foto_origen:
+            data["meta_data"].append({"key": "foto_origen", "value": foto_origen})
 
         # --- CREACIÓN CON REINTENTOS ---
         intentos, max_intentos, creado = 0, 10, False
