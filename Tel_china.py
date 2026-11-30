@@ -373,6 +373,39 @@ def _imagen_phonehouse(nombre: str) -> str:
     return ""
 
 
+def _imagen_chinabay(nombre: str) -> str:
+    """Foto de la oferta del mismo modelo en chinabay.es (ficha /ofertas/smartphone/<modelo>/ o buscador)."""
+    hdr = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"}
+
+    def og(html):
+        m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', html or "", flags=re.I) or \
+            re.search(r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']', html or "", flags=re.I)
+        return m.group(1).strip() if m else ""
+
+    try:
+        slug = re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode().lower()).strip("-")
+        slug = re.sub(r"-(5g|4g)$", "", slug)
+        if slug:
+            r = requests.get(f"https://chinabay.es/ofertas/smartphone/{slug}/", headers=hdr, timeout=20)
+            if r.status_code == 200:
+                u = og(r.text)
+                if u.startswith("http") and "uploads" in u:
+                    return u
+        r = requests.get("https://chinabay.es/", params={"s": nombre}, headers=hdr, timeout=20)
+        if r.status_code == 200:
+            soup = BeautifulSoup(r.text, "html.parser")
+            for a_ in soup.select("a[href*='/oferta']"):
+                t = a_.get("title") or a_.get_text(" ", strip=True)
+                img = a_.select_one("img")
+                if img and _mismo_modelo(t, nombre):
+                    src = img.get("data-src") or img.get("src") or ""
+                    if src.startswith("http") and "uploads" in src:
+                        return re.sub(r"-\d{2,4}x\d{2,4}(\.\w+)$", r"\1", src)
+    except Exception:
+        pass
+    return ""
+
+
 def _imagen_anuncio(url: str):
     """Foto principal de la propia ficha de AliExpress/DHgate. Devuelve (url_imagen, motivo_si_falla)."""
     if not url:
@@ -410,7 +443,7 @@ def _imagen_anuncio(url: str):
 
 def buscar_foto_tienda(nombre: str, url_anuncio: str = "", fuente: str = ""):
     """Orden: anuncio ya en la web -> PowerPlanet -> Phone House -> ficha de AliExpress/DHgate. Nunca Telegram."""
-    for origen, fn in (("web", _imagen_web), ("PowerPlanet", _imagen_powerplanet), ("Phone House", _imagen_phonehouse)):
+    for origen, fn in (("web", _imagen_web), ("Chinabay", _imagen_chinabay), ("PowerPlanet", _imagen_powerplanet), ("Phone House", _imagen_phonehouse)):
         u = fn(nombre)
         if u:
             return u, origen
