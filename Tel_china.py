@@ -312,7 +312,7 @@ def _mismo_modelo(candidato: str, nombre: str) -> bool:
 def _imagen_web(nombre: str) -> str:
     """Foto de un anuncio del mismo modelo ya publicado en la web (de otra tienda, no de Telegram)."""
     try:
-        res = wcapi.get("products", params={"search": nombre, "per_page": 20, "status": "publish"})
+        res = wcapi.get("products", params={"search": _norm_modelo(nombre) or nombre, "per_page": 50, "status": "publish"})
         if res.status_code != 200:
             return ""
         for p in res.json():
@@ -321,6 +321,9 @@ def _imagen_web(nombre: str) -> str:
                 if m.get("key") == "importado_de":
                     origen = str(m.get("value", ""))
             if "telegram" in origen.lower():
+                continue
+            if any(m.get("key") == "foto_origen" and str(m.get("value", "")).lower() in ("aliexpress", "dhgate", "anuncio")
+                   for m in (p.get("meta_data") or [])):
                 continue
             if _mismo_modelo(p.get("name", ""), nombre) and p.get("images"):
                 return p["images"][0].get("src", "") or ""
@@ -1102,8 +1105,11 @@ async def main():
                 metas_exist = {m.get("key"): m.get("value") for m in (producto_existente_match.get("meta_data") or [])}
                 tiene_foto = bool(producto_existente_match.get("images"))
                 foto_de_tienda = bool(metas_exist.get("foto_origen"))
+                _buenas = ("categoría", "web", "Chinabay", "PowerPlanet", "Phone House")
+                _origen_actual = str(metas_exist.get("foto_origen") or "")
+                _mejorable = bool(_origen_actual) and _origen_actual not in _buenas and foto_origen in _buenas
                 payload_foto = None
-                if imagen_subcategoria and (not tiene_foto or not foto_de_tienda):
+                if imagen_subcategoria and (not tiene_foto or not foto_de_tienda or _mejorable):
                     payload_foto = {"images": [{"src": imagen_subcategoria}], "meta_data": [{"key": "foto_origen", "value": foto_origen}]}
                     msg_ok = f"🖼️ FOTO PUESTA ({foto_origen}) -> {nombre} (ID: {exist_id})"
                 elif not imagen_subcategoria and tiene_foto and not foto_de_tienda:
