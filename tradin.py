@@ -368,6 +368,9 @@ def obtener_datos_remotos():
 
                 enviado_desde = detectar_enviado_desde(titulo_completo)
                 memoria = specs.split("/")[0].strip()
+                # Solo móviles: la RAM tiene que ser tipo "12GB". Portátiles ("Ultra U7") y similares se descartan.
+                if not re.fullmatch(r"\d{1,2}\s*GB", memoria, flags=re.I) or any(k in nombre.upper() for k in ["BOOK", "LAPTOP", "WATCH", "BUDS", "BAND"]):
+                    continue
 
                 cap_raw = specs.split("/")[1].strip().upper()
                 if "TB" in cap_raw:
