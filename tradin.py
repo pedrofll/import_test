@@ -109,7 +109,7 @@ def detectar_enviado_desde(titulo_completo):
     return "China"
 
 
-def obtener_version(nombre, titulo_completo='', enviado_desde=''):
+def _version_base(nombre, titulo_completo='', enviado_desde=''):
     primera = nombre.split(' ')[0].capitalize()
     titulo_up = (titulo_completo or '').upper()
     enviado_norm = (enviado_desde or '').strip().lower()
@@ -129,6 +129,13 @@ def obtener_version(nombre, titulo_completo='', enviado_desde=''):
         "Vivo": "OriginOS", "Nubia": "Nebula AIOS", "Motorola": "Original (EN/CHN)"
     }
     return mapping.get(primera, "Global Version")
+
+
+def obtener_version(nombre, titulo_completo='', enviado_desde=''):
+    base = _version_base(nombre, titulo_completo, enviado_desde)
+    if "HK VERSION" in (titulo_completo or '').upper():
+        return f"{base} · Global HK"
+    return base
 
 # --- GESTIÓN DE CATEGORÍAS ---
 def obtener_todas_las_categorias():
@@ -569,8 +576,11 @@ def sincronizar(remotos):
                     continue
 
                 p_acf = int(float(match['meta'].get('precio_actual', 0)))
-                if r['precio_actual'] != p_acf:
+                version_cambia = match['meta'].get('version', '') != r['version']
+                if r['precio_actual'] != p_acf or version_cambia:
                     cambio_str = f"{p_acf}€ -> {r['precio_actual']}€"
+                    if version_cambia:
+                        cambio_str += f" (versión: {match['meta'].get('version', '')} -> {r['version']})"
                     print(f"   🔄 ACTUALIZANDO: {cambio_str}")
 
                     wcapi.put(f"products/{match['id']}", {
@@ -578,6 +588,7 @@ def sincronizar(remotos):
                         "regular_price": str(r['precio_regular']),
                         "meta_data": [
                             {"key": "precio_actual", "value": str(r['precio_actual'])},
+                            {"key": "version", "value": r['version']},
                             {"key": "enviado_desde_tg", "value": envio_telegram},
                             {"key": "imagen_producto", "value": r['img']}
                         ]
