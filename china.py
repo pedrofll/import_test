@@ -38,6 +38,7 @@ ID_AFILIADO_DHGATE = os.environ.get("AFF_DHGATE", "")
 ID_AFILIADO_AMAZON = os.environ.get("AFF_AMAZON", "")
 ID_AFILIADO_PHONE_HOUSE = os.environ.get("AFF_PHONEHOUSE", "")
 ID_AFILIADO_FNAC = os.environ.get("AFF_FNAC", "")
+ID_AFILIADO_GSHOPPER = os.environ.get("AFF_GSHOPPER", "")
 ID_AFILIADO_XIAOMI_STORE = os.environ.get("AFF_XIAOMI_STORE", "")
 ID_AFILIADO_ELCORTEINGLES = os.environ.get("AFF_ELCORTEINGLES", "")
 
@@ -405,9 +406,21 @@ TIENDAS_POR_DOMINIO = [
     ("banggood", "Banggood"), ("pccomponentes", "PcComponentes"), ("fnac", "Fnac"), ("phonehouse", "Phone House"),
     ("mi.com", "Mi Store"), ("xiaomi.com", "Mi Store"), ("eleczone", "Eleczone"), ("geekbuying", "Geekbuying"),
 ]
-PARAMS_TRACKING = {"aff_fcid", "aff_fsk", "aff_platform", "aff_trace_key", "aff_short_key", "sk", "terminal_id", "afSmartRedirect",
+PARAMS_TRACKING = {"tagtag_uid", "admitad_uid", "affp", "tduid", "clickid", "subid", "aff_fcid", "aff_fsk", "aff_platform", "aff_trace_key", "aff_short_key", "sk", "terminal_id", "afSmartRedirect",
                    "aff", "affid", "aff_id", "affiliate", "ref", "tag", "partner", "aid", "pid", "cid", "fbclid", "gclid", "src",
                    "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "spm", "scm", "pvid", "algo_pvid"}
+
+
+def unir_afiliado_simple(url_base, aff):
+    """Añade el afiliado (con o sin ?/&) a una URL limpia. Si no hay afiliado configurado, devuelve la URL tal cual."""
+    base = (url_base or "").strip()
+    a = (aff or "").strip()
+    if not base or not a:
+        return base
+    if a.lower().startswith("http"):
+        return a
+    sep = "&" if "?" in base else "?"
+    return base + (a if a[0] in "?&" and sep == a[0] else sep + a.lstrip("?&"))
 
 def es_enlace_chinabay(url):
     host = urlparse(url or "").netloc.lower()
@@ -656,6 +669,8 @@ def obtener_productos_remotos():
                     url_importada_sin_afiliado = url_oferta_sin_acortar.split('#')[0].split('?')[0]
                 elif fuente_real.strip().lower() in ["phone house", "phonehouse"]:
                     url_importada_sin_afiliado = url_oferta_sin_acortar.split('#')[0].split('?')[0]
+                elif fuente_real == "Gshopper":
+                    url_importada_sin_afiliado = url_oferta_sin_acortar.split('#')[0].split('?')[0]
                 else:
                     url_importada_sin_afiliado = limpiar_url_sin_afiliado(url_oferta_sin_acortar, fuente_real)
 
@@ -672,6 +687,8 @@ def obtener_productos_remotos():
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_ALIEXPRESS}"
                 elif fuente_real == "Tradingshenzhen":
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_TRADINGSENZHEN}"
+                elif fuente_real == "Gshopper":
+                    url_sin_acortar_con_mi_afiliado = unir_afiliado_simple(url_importada_sin_afiliado, ID_AFILIADO_GSHOPPER)
                 elif fuente_real == "DHGate":
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_DHGATE}"
                 else:
@@ -688,6 +705,9 @@ def obtener_productos_remotos():
                     _img_ficha = imagen_ficha_chinabay(enlace_de_compra_importado)
                     if _img_ficha:
                         img_src = _img_ficha
+                if "genericphone" in (img_src or "").lower():
+                    print("    ⚠️ Chinabay solo tiene la foto genérica para este móvil: no se usa.", flush=True)
+                    img_src = ""
                 foto_origen_item = "Chinabay"
                 _img_carpeta = url_imagen_carpeta(nombre_movil_final)
                 if _img_carpeta:
