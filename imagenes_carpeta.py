@@ -51,7 +51,11 @@ def _cargar_indice():
                 nombre = it.get("name", "")
                 base, _, ext = nombre.rpartition(".")
                 if it.get("type") == "file" and ext.lower() in EXTENSIONES:
-                    _indice.setdefault(slug_modelo(base), nombre)
+                    sl = slug_modelo(base)
+                    _indice.setdefault(sl, nombre)
+                    # 'xiaomi-poco-f9-ultra' también vale para 'poco-f9-ultra' (y igual con redmi)
+                    if re.match(r"xiaomi-(poco|redmi)-", sl):
+                        _indice.setdefault(sl[len("xiaomi-"):], nombre)
         else:
             print(f"    ⚠️ No se pudo leer la carpeta imagenes/ (HTTP {r.status_code}); se prueba por nombre exacto.")
             _indice = None
