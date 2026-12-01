@@ -731,7 +731,7 @@ def extraer_datos(texto):
         precio_actual = int(round(float(m_p.group(1).replace(",", "."))))
 
     # cupón
-    codigo_de_descuento = "OFERTA: PROMO."
+    codigo_de_descuento = "OFERTA PROMO"
 
     # Detección robusta de cupón/código promocional.
     # Soporta variantes reales de Telegram como:
