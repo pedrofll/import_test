@@ -1083,6 +1083,13 @@ def sincronizar(remotos):
                     cambios.append(f"enlace ({_campo})")
                     update_data["meta_data"].append({"key": _campo, "value": _nuevo})
                     _enl = True
+            # Enlace de compra guardado sin acortar (o roto): se vuelve a escribir el acortado correcto
+            _of_nuevo = str(match_remoto.get('url_oferta') or "")
+            if (not _enl and _of_nuevo.startswith("https://is.gd/")
+                    and str(meta.get('url_oferta', '')) != _of_nuevo
+                    and not str(meta.get('url_oferta', '')).startswith("https://is.gd/")):
+                cambios.append("enlace de compra (se acorta)")
+                _enl = True
             if _enl:
                 update_data["meta_data"].append({"key": "url_oferta", "value": match_remoto['url_oferta']})
                 update_data["meta_data"].append({"key": "url_oferta_sin_acortar", "value": match_remoto['url_exp']})
