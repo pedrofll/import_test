@@ -49,10 +49,7 @@ else:
     base_ofertas = f"{BASE_URL}/ofertas"
 
     # Mantener la URL principal tal cual, pero asegurar que siempre se añaden las subpáginas solicitadas
-    URLS_PAGINAS = [
-        url_principal,
-        f"{BASE_URL}/telefonos",
-    ]
+    URLS_PAGINAS = [url_principal]  # /telefonos es un catálogo sin tienda ni enlace: no hay ofertas que importar
 
 # 3) Identificador de importación (oculto)
 #    Sirve para agrupar importaciones sin que lo vea el usuario; se usa en meta "importado_de".
@@ -517,6 +514,40 @@ def _html_renderizado(url, espera=30):
         print(f"   ⚠️ No se pudo abrir el navegador: {type(e).__name__}: {str(e)[:120]}", flush=True)
         return ""
 
+_MARCAS_MAYUS = {"HONOR","REDMI","POCO","REALME","VIVO","OPPO","ONEPLUS","MOTOROLA","XIAOMI","SAMSUNG","GOOGLE"}
+
+def _normalizar_nombre(raw):
+    """'Xiaomi REDMI Note 17 5G' -> 'Redmi Note 17 5G'; 'POCO F9 Pro' -> 'Poco F9 Pro'; 'HONOR 600' -> 'Honor 600'."""
+    pal = []
+    for w in raw.split():
+        w = w[:1].upper() + w[1:]
+        if w.upper() in _MARCAS_MAYUS:
+            w = w.capitalize()
+        pal.append(w)
+    n = " ".join(pal)
+    if re.match(r"^Xiaomi (Redmi|Poco)\b", n):
+        n = n[len("Xiaomi "):]
+    return n
+
+_TIENDAS_URL_LIMPIA = ("miravia.es", "carrefour.es", "powerplanetonline.com", "pccomponentes.com", "phonehouse.es",
+                       "mi.com", "amazon.es", "elcorteingles.es", "mediamarkt.es")
+
+def _limpiar_enlace_tienda(url, fuente):
+    """Quita el seguimiento de comprasmart (awin, sv_campaign_id, utm...) para que no quede su afiliado.
+    Devuelve '' si el enlace no lleva a un producto concreto."""
+    u = (url or "").strip()
+    if not u:
+        return ""
+    host = urllib.parse.urlparse(u).netloc.lower()
+    if "aliexpress." in host:
+        m = re.search(r"/item/(\d+)", u)
+        return f"https://es.aliexpress.com/item/{m.group(1)}.html" if m else u.split("?")[0]
+    if any(host == d or host.endswith("." + d) for d in _TIENDAS_URL_LIMPIA):
+        u = u.split("?")[0]
+        if "phonehouse.es" in host and not u.rstrip("/").endswith("/p"):
+            return ""  # listado genérico, no es la ficha del móvil
+    return u
+
 def obtener_datos_remotos():
     print("--- FASE 1: ESCANEANDO COMPRAS SMARTPHONE ---")
 
@@ -584,7 +615,7 @@ def obtener_datos_remotos():
                         continue
 
                     raw_nombre = link_el.get_text(strip=True)
-                    nombre = ' '.join(w[:1].upper() + w[1:] for w in raw_nombre.split())
+                    nombre = _normalizar_nombre(raw_nombre)
 
                     if any(k in nombre.upper() for k in ["TAB", "IPAD", "PAD"]):
                         continue
@@ -655,6 +686,12 @@ def obtener_datos_remotos():
                     if (fuente_norm == "joom") or ("joom.com/" in (url_exp or "")):
                         url_importada_sin_afiliado = (url_exp or "").split("?")[0]
 
+                    url_importada_sin_afiliado = _limpiar_enlace_tienda(url_importada_sin_afiliado, fuente)
+                    if not url_importada_sin_afiliado:
+                        motivos["enlace genérico (no es la ficha del móvil)"] = motivos.get("enlace genérico (no es la ficha del móvil)", 0) + 1
+                        print(f"   ⏭️ {nombre} ({fuente}): enlace que no lleva a la ficha del móvil. No se importa.", flush=True)
+                        continue
+
                     # Construir URL con afiliado usando variables de entorno
                     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
                         url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_MEDIAMARKT}"
@@ -714,6 +751,14 @@ def obtener_datos_remotos():
                     cup = _cb.get_text(strip=True).replace("Código", "").strip() if _cb else "OFERTA PROMO"
                     if not re.fullmatch(r"[A-Za-z0-9_-]{3,20}", cup or ""):
                         cup = "OFERTA PROMO"
+
+                    try:
+                        if float(p_reg) > 0 and float(p_act) < 0.35 * float(p_reg):
+                            print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({p_act} frente a {p_reg}). No se importa.", flush=True)
+                            motivos["precio sospechoso"] = motivos.get("precio sospechoso", 0) + 1
+                            continue
+                    except ValueError:
+                        pass
 
                     # --- LOGS DETALLADOS SOLICITADOS ---
                     print(f"Detectado {nombre}")
@@ -778,7 +823,7 @@ def obtener_datos_remotos():
                     raw_nombre = (data.get("raw_nombre") or "").strip()
                     if not raw_nombre:
                         continue
-                    nombre = ' '.join(w[:1].upper() + w[1:] for w in raw_nombre.split())
+                    nombre = _normalizar_nombre(raw_nombre)
 
                     if any(k in nombre.upper() for k in ["TAB", "IPAD", "PAD"]):
                         continue
@@ -1046,7 +1091,7 @@ def sincronizar(remotos):
             except Exception as e:
                 print(f"❌ Excepción durante la creación. Reintentando...", flush=True)
             
-            time.sleep(60)
+            time.sleep(2 if creado else 60)
 
     hoy_fmt = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     print(f"\n============================================================")
