@@ -1,4 +1,5 @@
 import os
+from imagenes_carpeta import url_imagen_carpeta
 import time
 import re
 import requests
@@ -562,6 +563,17 @@ def sincronizar(remotos):
 
             if match:
                 vistos_ids.add(match["id"])
+            _img_carpeta = url_imagen_carpeta(r['nombre'])
+            if _img_carpeta:
+                r['img'] = _img_carpeta
+                if match and r['en_stock'] and str(match['meta'].get('imagen_producto', '')) != _img_carpeta:
+                    try:
+                        wcapi.put(f"products/{match['id']}", {"images": [{"src": _img_carpeta}],
+                                  "meta_data": [{"key": "imagen_producto", "value": _img_carpeta}]})
+                        match['meta']['imagen_producto'] = _img_carpeta
+                        print(f"   🖼️ FOTO PUESTA (carpeta) -> {r['nombre']} (ID: {match['id']})")
+                    except Exception as e:
+                        print(f"   ⚠️ No se pudo poner la foto de carpeta: {e}")
             url_aff = f"{r['url_imp']}{ID_AFILIADO_TRADINGSENZHEN}"
             url_final = acortar_url(url_aff)
 

@@ -1,5 +1,6 @@
 # scraper_compras.py
 import os
+from imagenes_carpeta import url_imagen_carpeta
 import time
 import requests
 import urllib.parse
@@ -867,6 +868,12 @@ def sincronizar(remotos):
         if imp == ID_IMPORTACION_NORM:
             propios_en_wc.append(p)
 
+    for _r in remotos:
+        _ic = url_imagen_carpeta(_r['nombre'])
+        if _ic:
+            _r['imagen'] = _ic
+            _r['imagen_carpeta'] = _ic
+
     for local in propios_en_wc:
         meta = {m['key']: str(m['value']) for m in local.get('meta_data', [])}
         
@@ -878,6 +885,12 @@ def sincronizar(remotos):
         if match_remoto:
             cambios = []
             update_data = {"meta_data": []}
+            _ic = match_remoto.get('imagen_carpeta')
+            if _ic and meta.get('imagen_carpeta', '') != _ic:
+                cambios.append("foto (carpeta)")
+                update_data["images"] = [{"src": _ic}]
+                update_data["meta_data"].append({"key": "imagen_carpeta", "value": _ic})
+                update_data["meta_data"].append({"key": "foto_origen", "value": "carpeta"})
             
             try:
                 if float(match_remoto['p_act']) != float(meta.get('precio_actual', 0)):

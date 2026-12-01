@@ -1,4 +1,5 @@
 import os
+from imagenes_carpeta import url_imagen_carpeta
 import time
 import re
 import math
@@ -1382,6 +1383,18 @@ def sincronizar(remotos):
                 actualizar_imagen_categoria(cache_categorias, id_hijo, r["img"])
                 img_subcat = obtener_imagen_categoria(cache_categorias, id_hijo)
             img_final_producto = img_subcat or r.get("img") or ""
+            _img_carpeta = url_imagen_carpeta(r["nombre"])
+            if _img_carpeta:
+                img_final_producto = _img_carpeta
+                r["img"] = _img_carpeta
+                if match and str(match["meta"].get("imagen_producto", "")) != _img_carpeta:
+                    try:
+                        wcapi.put(f"products/{match['id']}", {"images": [{"src": _img_carpeta}],
+                                  "meta_data": [{"key": "imagen_producto", "value": _img_carpeta}]})
+                        match["meta"]["imagen_producto"] = _img_carpeta
+                        print(f'🖼️ FOTO PUESTA (carpeta) -> {r["nombre"]} (ID: {match["id"]})', flush=True)
+                    except Exception as e:
+                        print(f'⚠️ No se pudo poner la foto de carpeta a {r["nombre"]}: {e}', flush=True)
 
             if match:
                 # comparar precios (actual y original)

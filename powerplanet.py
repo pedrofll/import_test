@@ -7,6 +7,7 @@ import math
 import re
 import time
 import unicodedata
+from imagenes_carpeta import url_imagen_carpeta
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Tuple
@@ -704,6 +705,7 @@ def scrape_dryrun(
             cup = CUPON_DEFAULT
 
             img_src = (offer.image_large or offer.image_small or "").strip()
+            img_src = url_imagen_carpeta(nombre_limpio) or img_src
 
             importado_de = IMPORTADO_DE_POWERPLANET
             fecha = today_ddmmyyyy()

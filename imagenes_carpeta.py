@@ -7,6 +7,7 @@ import os
 import re
 import struct
 import unicodedata
+import urllib.parse
 import requests
 
 REPO = os.environ.get("GITHUB_REPOSITORY") or "pedrofll/import_test"
@@ -16,7 +17,9 @@ _cache = {}
 
 
 def slug_modelo(nombre: str) -> str:
-    s = unicodedata.normalize("NFKD", str(nombre or "")).encode("ascii", "ignore").decode().lower()
+    """'Samsung Galaxy S26+' -> 'samsung-galaxy-s26-plus'. Mayúsculas y símbolos no importan."""
+    nombre = str(nombre or "").replace("+", " plus ")
+    s = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode().lower()
     s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")
     return re.sub(r"-(5g|4g)$", "", s)
 
@@ -28,6 +31,36 @@ def _avisar_tamano(url: str, cabecera: bytes) -> None:
             print(f"    ⚠️ Imagen de carpeta fuera de norma ({ancho}x{alto}, se pide cuadrada de 1024x1024): {url}")
 
 
+_indice = None
+
+
+def _cargar_indice():
+    """{slug: nombre_de_archivo} con lo que hay en imagenes/ (una sola consulta a la API de GitHub)."""
+    global _indice
+    if _indice is not None:
+        return _indice
+    _indice = {}
+    try:
+        hdr = {"Accept": "application/vnd.github+json"}
+        tok = os.environ.get("GITHUB_TOKEN", "")
+        if tok:
+            hdr["Authorization"] = f"Bearer {tok}"
+        r = requests.get(f"https://api.github.com/repos/{REPO}/contents/imagenes?ref=main", headers=hdr, timeout=20)
+        if r.status_code == 200:
+            for it in r.json():
+                nombre = it.get("name", "")
+                base, _, ext = nombre.rpartition(".")
+                if it.get("type") == "file" and ext.lower() in EXTENSIONES:
+                    _indice.setdefault(slug_modelo(base), nombre)
+        else:
+            print(f"    ⚠️ No se pudo leer la carpeta imagenes/ (HTTP {r.status_code}); se prueba por nombre exacto.")
+            _indice = None
+    except Exception as e:
+        print(f"    ⚠️ No se pudo leer la carpeta imagenes/: {type(e).__name__}")
+        _indice = None
+    return _indice
+
+
 def url_imagen_carpeta(nombre: str) -> str:
     """URL de la foto propia del modelo si existe en imagenes/; '' si no."""
     slug = slug_modelo(nombre)
@@ -36,6 +69,21 @@ def url_imagen_carpeta(nombre: str) -> str:
     if slug in _cache:
         return _cache[slug]
     res = ""
+    indice = _cargar_indice()
+    if indice is not None:
+        archivo = indice.get(slug)
+        if archivo:
+            url = BASE + urllib.parse.quote(archivo)
+            try:
+                r = requests.get(url, stream=True, timeout=15)
+                if r.status_code == 200:
+                    _avisar_tamano(url, next(r.iter_content(chunk_size=64), b""))
+                    res = url
+                r.close()
+            except Exception:
+                pass
+        _cache[slug] = res
+        return res
     for ext in EXTENSIONES:
         url = f"{BASE}{slug}.{ext}"
         try:
