@@ -273,6 +273,11 @@ def expandir_url(url: str) -> str:
             qs = urllib.parse.parse_qs(p.query)
             if "tradedoubler" in host and "url" in qs and qs["url"]:
                 return urllib.parse.unquote(qs["url"][0])
+            # Miravia: c.miravia.es/t/c.XXX?url=<producto>?sv1=... -> devuelve la ficha real del producto
+            if host == "c.miravia.es":
+                mm = re.search(r"[?&]url=(https?(?:://|%3A%2F%2F)[^&#]+)", u, re.I)
+                if mm:
+                    return urllib.parse.unquote(mm.group(1))
             if "tradetracker" in host and "u" in qs and qs["u"]:
                 return urllib.parse.unquote(qs["u"][0])
         except Exception:
@@ -566,6 +571,8 @@ def _limpiar_enlace_tienda(url, fuente):
         u = u.split("?")[0]
         if "phonehouse.es" in host and not u.rstrip("/").endswith("/p"):
             return ""  # listado genérico, no es la ficha del móvil
+        if "miravia.es" in host and not re.match(r"https?://(www\.)?miravia\.es/p/", u):
+            return ""  # portada o redirección genérica, no es la ficha del móvil
     return u
 
 def obtener_datos_remotos():
