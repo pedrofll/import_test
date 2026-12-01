@@ -1,4 +1,5 @@
 import os
+from imagenes_carpeta import url_imagen_carpeta
 import re
 import time
 import math
@@ -1830,6 +1831,7 @@ def sincronizar(remotos):
             match = local_by_key.get(r["source_key"])
             id_padre, id_hijo = resolver_jerarquia(r["nombre"], cache_categorias)
             img_final_producto = seleccionar_imagen_subcategoria(cache_categorias, id_padre, id_hijo)
+            img_final_producto = url_imagen_carpeta(r["nombre"]) or img_final_producto
 
             print(f"9) URL Imagen: {img_final_producto}", flush=True)
             print(f"10) Enlace Importado: {mask_url(r.get('url_imp', ''))}", flush=True)
