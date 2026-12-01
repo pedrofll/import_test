@@ -910,7 +910,7 @@ async def gestionar_obsoletos():
                         dias_dif = (hoy_dt - fecha_prod).days
                         if dias_dif >= 5:
                             print(f"Obsoleto - fecha igual o superior a 5 días desde su creación: {p_nombre}")
-                            wcapi.delete(f"products/{p_id}", params={"force": True})
+                            wcapi.delete(f"products/{p_id}", params={"force": False})
                             summary_eliminados.append({"nombre": p_nombre, "id": p_id})
                         else:
                             print(f"No se elimina - fecha inferior a 5 días desde su creación: {p_nombre}")
