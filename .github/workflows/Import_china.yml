@@ -13,6 +13,9 @@ concurrency:
   group: 'scraper-china'
   cancel-in-progress: true
 
+env:
+  GITHUB_TOKEN: ${{ github.token }}
+
 jobs:
   ejecutar-scraper:
     runs-on: ubuntu-latest

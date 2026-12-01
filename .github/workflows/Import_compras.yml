@@ -13,6 +13,9 @@ concurrency:
   group: 'scraper-compras'
   cancel-in-progress: true
 
+env:
+  GITHUB_TOKEN: ${{ github.token }}
+
 jobs:
   ejecutar-scraper:
     runs-on: ubuntu-latest
