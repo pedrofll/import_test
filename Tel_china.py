@@ -41,6 +41,7 @@ AFF_DHGATE = os.getenv("AFF_DHGATE", "").strip()
 
 summary_creados = []
 summary_eliminados = []
+vistos_ids = set()  # productos de Telegram que siguen publicados en el canal en esta lectura
 summary_ignorados = []
 summary_sin_foto = []  # productos que se quedan sin foto (en borrador)
 summary_actualizados = []  # lista de dicts: {nombre,id,cambios}
@@ -884,13 +885,19 @@ def enviar_email(asunto: str, cuerpo: str) -> None:
     return
 
 
-async def gestionar_obsoletos():
+async def gestionar_obsoletos(n_mensajes=0):
+    """Una oferta de Telegram sigue vigente mientras siga publicada en el canal.
+    Si hoy no aparece, se retira (a la papelera, recuperable). Si la lectura del canal
+    falla o viene vacía no se toca nada."""
     print("\n🔍 INICIANDO GESTIÓN DE OBSOLETOS (Filtro: Telegram_Chinabay)...")
+    if n_mensajes < 5:
+        print(f"🧹 Obsoletos: solo se han leído {n_mensajes} mensajes del canal; la lectura no es fiable. No se retira nada.")
+        return
     try:
         productos = []
         pagina = 1
         while True:
-            lote = wcapi.get("products", params={"per_page": 100, "page": pagina}).json()
+            lote = wcapi.get("products", params={"per_page": 100, "page": pagina, "status": "any"}).json()
             if not isinstance(lote, list) or not lote:
                 break
             productos.extend(lote)
@@ -901,21 +908,17 @@ async def gestionar_obsoletos():
             p_id = p["id"]
             p_nombre = p["name"]
             meta = {m["key"]: m["value"] for m in p.get("meta_data", [])}
-
-            if meta.get("importado_de") == "Telegram_Chinabay":
-                fecha_str = meta.get("fecha")
-                if fecha_str:
-                    try:
-                        fecha_prod = datetime.strptime(fecha_str, "%Y-%m-%d")
-                        dias_dif = (hoy_dt - fecha_prod).days
-                        if dias_dif >= 5:
-                            print(f"Obsoleto - fecha igual o superior a 5 días desde su creación: {p_nombre}")
-                            wcapi.delete(f"products/{p_id}", params={"force": True})
-                            summary_eliminados.append({"nombre": p_nombre, "id": p_id})
-                        else:
-                            print(f"No se elimina - fecha inferior a 5 días desde su creación: {p_nombre}")
-                    except Exception:
-                        pass
+            if meta.get("importado_de") != "Telegram_Chinabay":
+                continue
+            if p_id in vistos_ids:
+                print(f"Vigente - sigue en el canal: {p_nombre} (ID: {p_id})")
+                continue
+            try:
+                wcapi.delete(f"products/{p_id}", params={"force": False})
+                summary_eliminados.append({"nombre": p_nombre, "id": p_id})
+                print(f"🗑️ RETIRADO (ya no está en el canal, a la papelera) -> {p_nombre} (ID: {p_id})")
+            except Exception as e:
+                print(f"   ⚠️ No se pudo retirar ID {p_id}: {type(e).__name__}")
     except Exception as e:
         print(f"Error en obsoletos: {e}")
 
@@ -1167,6 +1170,7 @@ async def main():
 
         if producto_existente_match:
             exist_id = producto_existente_match["id"]
+            vistos_ids.add(exist_id)
             metas_existentes = {m["key"]: m["value"] for m in producto_existente_match.get("meta_data", [])}
             cambios = []
 
@@ -1270,6 +1274,7 @@ async def main():
                 if res.status_code in [200, 201]:
                     p_res = res.json()
                     new_id = p_res["id"]
+                    vistos_ids.add(new_id)
                     plink_raw = p_res.get("permalink", "")
                     plink_short = acortar_url(plink_raw) if plink_raw else ""
                     if not plink_short and plink_raw:
@@ -1295,7 +1300,7 @@ async def main():
 
         await asyncio.sleep(15)
 
-    await gestionar_obsoletos()
+    await gestionar_obsoletos(len(mensajes))
 
     # --- RESUMEN FINAL ---
     hoy_fmt2 = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
