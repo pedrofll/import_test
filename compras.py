@@ -972,6 +972,23 @@ def obtener_datos_remotos():
 
     return productos_lista
 
+def _gb(v):
+    m = re.search(r"(\d+(?:[.,]\d+)?)\s*(TB|GB)?", str(v or ""), re.I)
+    if not m:
+        return ""
+    n = float(m.group(1).replace(",", "."))
+    return str(int(n * (1024 if (m.group(2) or "").upper() == "TB" else 1)))
+
+def _nombre_clave(n):
+    n = (n or "").lower()
+    n = re.sub(r"^xiaomi (?=redmi|poco)", "", n)
+    n = re.sub(r"\s+(5g|4g)$", "", n)
+    return re.sub(r"[^a-z0-9]+", "", n)
+
+def _tienda_clave(f):
+    f = (f or "").lower()
+    return "aliexpress" if "aliexpress" in f else re.sub(r"[^a-z0-9]+", "", f)
+
 # --- FASE 2: SINCRONIZACIÓN ---
 def sincronizar(remotos):
     print("\n--- FASE 2: Sincronizando con WooCommerce ---")
@@ -994,6 +1011,16 @@ def sincronizar(remotos):
         imp = _norm_import_id(str(meta.get('importado_de', '') or ''))
         if imp == ID_IMPORTACION_NORM:
             propios_en_wc.append(p)
+
+    # Productos de OTROS orígenes (china, Telegram, tradin...): misma variante y misma tienda = no se duplica.
+    # Distinta tienda sí se crea: hay una tarjeta por tienda.
+    otros_idx = {}
+    for p in locales_wc:
+        meta_o = {m.get('key'): m.get('value') for m in (p.get('meta_data') or []) if isinstance(m, dict)}
+        if _norm_import_id(str(meta_o.get('importado_de', '') or '')) == ID_IMPORTACION_NORM:
+            continue
+        k = (_nombre_clave(str(p.get('name', ''))), _gb(meta_o.get('memoria')), _gb(meta_o.get('capacidad')), _tienda_clave(str(meta_o.get('fuente', ''))))
+        otros_idx.setdefault(k, (p['id'], str(meta_o.get('importado_de', ''))))
 
     for _r in remotos:
         _ic = url_imagen_carpeta(_r['nombre'])
@@ -1035,6 +1062,17 @@ def sincronizar(remotos):
             except Exception:
                 pass
 
+            _enl = False
+            for _campo in ("url_importada_sin_afiliado", "url_sin_acortar_con_mi_afiliado"):
+                _nuevo = str(match_remoto.get(_campo) or "")
+                if _nuevo and _nuevo != meta.get(_campo, ""):
+                    cambios.append(f"enlace ({_campo})")
+                    update_data["meta_data"].append({"key": _campo, "value": _nuevo})
+                    _enl = True
+            if _enl:
+                update_data["meta_data"].append({"key": "url_oferta", "value": match_remoto['url_oferta']})
+                update_data["meta_data"].append({"key": "url_oferta_sin_acortar", "value": match_remoto['url_exp']})
+
             if match_remoto['enviado_desde_tg'] != meta.get('enviado_desde_tg'):
                 cambios.append(f"enviado_desde_tg ({meta.get('enviado_desde_tg')} -> {match_remoto['enviado_desde_tg']})")
                 update_data["meta_data"].append({"key": "enviado_desde_tg", "value": match_remoto['enviado_desde_tg']})
@@ -1053,6 +1091,12 @@ def sincronizar(remotos):
             print(f"🗑️ ELIMINADO -> {local['name']} (ID: {local['id']})")
 
     for p in remotos:
+        _k = (_nombre_clave(p['nombre']), _gb(p['ram']), _gb(p['rom']), _tienda_clave(p['fuente']))
+        if _k in otros_idx:
+            _id_o, _org_o = otros_idx[_k]
+            print(f"    ⏭️ {p['nombre']} {p['ram']}/{p['rom']} en {p['fuente']} ya existe en la web ({_org_o}, ID: {_id_o}). No se duplica.", flush=True)
+            summary_ignorados.append({"nombre": p['nombre'], "id": _id_o})
+            continue
         id_cat_padre, id_cat_hijo, _ = resolver_jerarquia(p['nombre'], cache_categorias)
         data = {
             "name": p['nombre'], "type": "simple", "status": "publish", "regular_price": str(p['p_reg']), "sale_price": str(p['p_act']),
