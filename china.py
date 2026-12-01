@@ -873,6 +873,7 @@ def sincronizar_productos(remotos):
                             "capacidad": normalize_memoria(meta_t.get('capacidad', '')),
                             "tiene_foto": bool(p.get('images')),
                             "sin_foto": str(meta_t.get('sin_foto', '')) == "1",
+                            "imagen_producto": str(meta_t.get('imagen_producto', '') or ''),
                         })
                 if len(res_t) < 100:
                     break
@@ -972,6 +973,18 @@ def sincronizar_productos(remotos):
                     remoto['_procesado'] = True
                     print(f"    ⏭️ {remoto['name']} ya existe en la web ({_dup['origen']}, ID: {_dup['id']}). No se duplica.", flush=True)
                     summary_existentes.append({"nombre": remoto['name'], "id": _dup['id']})
+                    # Foto propia de la carpeta imagenes/: tiene prioridad también en productos de otro origen
+                    _img_c = remoto.get('image_original') or ""
+                    if es_url_carpeta(_img_c) and _dup.get('imagen_producto') != _img_c:
+                        try:
+                            rc = wcapi.put(f"products/{_dup['id']}", {"images": [{"src": _img_c}],
+                                           "meta_data": [{"key": "imagen_producto", "value": _img_c},
+                                                         {"key": "foto_origen", "value": "carpeta"}]})
+                            print(f"    🖼️ FOTO PUESTA (carpeta) -> {remoto['name']} (ID: {_dup['id']}) HTTP {rc.status_code}", flush=True)
+                            _dup['imagen_producto'] = _img_c
+                            _dup['tiene_foto'] = True
+                        except Exception as e:
+                            print(f"    ⚠️ No se pudo poner la foto de carpeta a ID {_dup['id']}: {e}", flush=True)
                     if not _dup['tiene_foto'] and remoto.get('image_original') and _imagen_directa_valida(remoto['image_original']):
                         payload_t = {"images": [{"src": remoto['image_original']}],
                                      "meta_data": [{"key": "foto_origen", "value": "Chinabay"}]}

@@ -528,10 +528,13 @@ def obtener_datos_remotos():
                 items_json = extraer_items_next_data(r.text)
                 print(f"✅ Items detectados (__NEXT_DATA__): {len(items_json)}")
 
+            motivos = {}
+            n_antes = len(productos_por_clave)
             for item in items:
                 try:
                     link_el = item.select_one("a.text-white")
                     if not link_el:
+                        motivos["sin enlace a.text-white"] = motivos.get("sin enlace a.text-white", 0) + 1
                         continue
 
                     raw_nombre = link_el.get_text(strip=True)
@@ -550,6 +553,7 @@ def obtener_datos_remotos():
                     specs_text = item.select_one("p.text-sm").get_text(strip=True) if item.select_one("p.text-sm") else ""
                     parts = specs_text.split("·")[0].replace("GB", "").split("/")
                     if len(parts) < 2:
+                        motivos["sin RAM/ROM en p.text-sm"] = motivos.get("sin RAM/ROM en p.text-sm", 0) + 1
                         continue
 
                     ram_part = parts[0].strip()
@@ -704,8 +708,16 @@ def obtener_datos_remotos():
                         # Si ya existía, agregamos origen adicional para trazabilidad.
                         productos_por_clave[clave].setdefault("paginas_origen", set()).add(label)
 
-                except Exception:
+                except Exception as e:
+                    k = f"error {type(e).__name__}: {str(e)[:70]}"
+                    motivos[k] = motivos.get(k, 0) + 1
                     continue
+            if items and len(productos_por_clave) == n_antes:
+                print(f"⚠️ {len(items)} elementos 'ul.grid li' pero 0 productos válidos. Motivos: {motivos}")
+                print(f"   Primer elemento (HTML): {str(items[0])[:700]}")
+                if not items_json:
+                    items_json = extraer_items_next_data(r.text)
+                    print(f"   Intento __NEXT_DATA__: {len(items_json)} items")
             # Procesar items extraídos de __NEXT_DATA__ (cuando el HTML no trae el grid)
             for data in items_json:
                 try:

@@ -56,6 +56,8 @@ def _cargar_indice():
                     # 'xiaomi-poco-f9-ultra' también vale para 'poco-f9-ultra' (y igual con redmi)
                     if re.match(r"xiaomi-(poco|redmi)-", sl):
                         _indice.setdefault(sl[len("xiaomi-"):], nombre)
+                    # sin guiones: 'realme-gt-8-pro' vale para 'Realme GT8 Pro' (realme-gt8-pro)
+                    _indice.setdefault("~" + sl.replace("-", ""), nombre)
         else:
             print(f"    ⚠️ No se pudo leer la carpeta imagenes/ (HTTP {r.status_code}); se prueba por nombre exacto.")
             _indice = None
@@ -75,7 +77,7 @@ def url_imagen_carpeta(nombre: str) -> str:
     res = ""
     indice = _cargar_indice()
     if indice is not None:
-        archivo = indice.get(slug)
+        archivo = indice.get(slug) or indice.get("~" + slug.replace("-", ""))
         if archivo:
             url = BASE + urllib.parse.quote(archivo)
             try:
