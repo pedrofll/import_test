@@ -1,6 +1,7 @@
 # scraper_compras.py
 import os
 from imagenes_carpeta import url_imagen_carpeta
+import afiliados
 import time
 import requests
 import urllib.parse
@@ -363,6 +364,12 @@ def expandir_url(url: str) -> str:
     for _ in range(10):
         current = _unwrap_query_wrappers(current)
         h_cur = _host(current)
+
+        # Awin con 'ued=': el destino exacto ya viene en el enlace. Seguir la redirección
+        # puede acabar en otro artículo (AliExpress cambia el ID), así que se usa tal cual.
+        aw_directo = _extract_awin_destination(current)
+        if aw_directo and not _looks_like_resource(aw_directo):
+            return aw_directo
 
         # Preflight sin redirects (Location)
         if h_cur in SHORTENER_HOSTS:
@@ -730,7 +737,7 @@ def obtener_datos_remotos():
                     elif fuente == "Carrefour" and ID_AFILIADO_CARREFOUR:
                         url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_CARREFOUR)
                     else:
-                        url_sin_acortar_con_mi_afiliado = url_importada_sin_afiliado
+                        url_sin_acortar_con_mi_afiliado = afiliados.con_mi_afiliado(url_importada_sin_afiliado)
 
                     url_oferta = acortar_url(url_sin_acortar_con_mi_afiliado)
 
@@ -930,7 +937,7 @@ def obtener_datos_remotos():
                     elif fuente == "Carrefour" and ID_AFILIADO_CARREFOUR:
                         url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_CARREFOUR)
                     else:
-                        url_sin_acortar_con_mi_afiliado = url_importada_sin_afiliado
+                        url_sin_acortar_con_mi_afiliado = afiliados.con_mi_afiliado(url_importada_sin_afiliado)
 
                     url_oferta = acortar_url(url_sin_acortar_con_mi_afiliado)
 
