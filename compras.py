@@ -51,10 +51,7 @@ else:
     # Mantener la URL principal tal cual, pero asegurar que siempre se añaden las subpáginas solicitadas
     URLS_PAGINAS = [
         url_principal,
-        f"{base_ofertas}/apple",
-        f"{base_ofertas}/samsung",
-        f"{base_ofertas}/xiaomi",
-        f"{base_ofertas}/poco",
+        f"{BASE_URL}/telefonos",
     ]
 
 # 3) Identificador de importación (oculto)
@@ -511,7 +508,7 @@ def _html_renderizado(url, espera=30):
         _DRIVER.get(url)
         fin = time.time() + espera
         while time.time() < fin:
-            if _DRIVER.find_elements("css selector", "ul.grid li a.text-white"):
+            if _DRIVER.find_elements("css selector", "ul.grid li a[href]"):
                 time.sleep(2)
                 break
             time.sleep(1)
@@ -557,7 +554,7 @@ def obtener_datos_remotos():
         try:
             r = requests.get(url_listado, headers=headers, timeout=30)
             html_pagina = r.text
-            if "text-white" not in html_pagina or "animate-pulse" in html_pagina:
+            if "animate-pulse" in html_pagina or "a.text-white" not in html_pagina and 'href="/telefonos/' not in html_pagina:
                 print("   ℹ️ La página carga los productos con JavaScript; se abre en el navegador...", flush=True)
                 html_r = _html_renderizado(url_listado)
                 if html_r:
@@ -578,7 +575,12 @@ def obtener_datos_remotos():
                 try:
                     link_el = item.select_one("a.text-white")
                     if not link_el:
-                        motivos["sin enlace a.text-white"] = motivos.get("sin enlace a.text-white", 0) + 1
+                        # Diseño actual: <a href="/telefonos/slug"><p class="font-bold">Nombre</p>...
+                        a0 = item.select_one("a[href]")
+                        if a0 and (a0.get("href") or "").startswith("/telefonos/"):
+                            link_el = a0.select_one("p.font-bold") or a0.select_one("p")
+                    if not link_el:
+                        motivos["no es un móvil"] = motivos.get("no es un móvil", 0) + 1
                         continue
 
                     raw_nombre = link_el.get_text(strip=True)
@@ -605,14 +607,23 @@ def obtener_datos_remotos():
                     ram = ram_part if "TB" in ram_part else f"{ram_part} GB"
                     rom = rom_part if "TB" in rom_part else f"{rom_part} GB"
 
-                    p_act = limpiar_precio(item.select_one("p.text-fluor-green").get_text(strip=True))
+                    _p_el = item.select_one("p.text-fluor-green, p.text-brand-green")
+                    if not _p_el:
+                        motivos["sin precio"] = motivos.get("sin precio", 0) + 1
+                        continue
+                    p_act = limpiar_precio(_p_el.get_text(strip=True))
                     p_reg = limpiar_precio(item.select_one("span.line-through").get_text(strip=True)) if item.select_one("span.line-through") else p_act
 
-                    btn = item.select_one("a.bg-fluor-green")
-                    url_imp = btn["href"] if btn else ""
+                    btn = item.select_one("a.bg-fluor-green, a[target=_blank]")
+                    if not btn or not btn.get("href"):
+                        motivos["sin botón de tienda"] = motivos.get("sin botón de tienda", 0) + 1
+                        continue
+                    url_imp = btn["href"]
                     url_exp = expandir_url(url_imp)
 
-                    fuente = btn.get_text(strip=True).replace("Cómpralo en", "").strip() if btn else "Tienda"
+                    fuente = re.sub(r"^\s*Cómpralo en\s*", "", btn.get_text(" ", strip=True)).strip() or "Tienda"
+                    if fuente.lower() == "aliexpress":
+                        fuente = "AliExpress Plaza"
                     fuente_norm = (fuente or "").strip().lower()
                     url_importada_sin_afiliado = url_exp
 
@@ -699,11 +710,10 @@ def obtener_datos_remotos():
                     else:
                         ver = "Versión Global" if "Global" in item.get_text() or "Desde España" in item.get_text() else "N/A"
 
-                    cup = (
-                        item.select_one("button.border-fluor-green").get_text(strip=True).replace("Código", "").strip()
-                        if item.select_one("button.border-fluor-green")
-                        else "OFERTA PROMO"
-                    )
+                    _cb = item.select_one("button.border-fluor-green, button.border-action-line")
+                    cup = _cb.get_text(strip=True).replace("Código", "").strip() if _cb else "OFERTA PROMO"
+                    if not re.fullmatch(r"[A-Za-z0-9_-]{3,20}", cup or ""):
+                        cup = "OFERTA PROMO"
 
                     # --- LOGS DETALLADOS SOLICITADOS ---
                     print(f"Detectado {nombre}")
