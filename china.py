@@ -226,6 +226,42 @@ def analizar_pagina_interna(url_interna):
             fallback = soup.select_one("a[href*='s.click.aliexpress.com']") or soup.select_one("a[href*='s.zbanx.com']")
             if fallback:
                 url_final = fallback['href']
+        if url_final == url_interna:
+            # Diseño nuevo de las fichas: botón "VER OFERTA" con enlace chinabay.pro/... (sin clase elementor-button-link).
+            patrones = ("chinabay.pro", "tidd.ly", "awin1.com", "s.click.aliexpress.com", "s.zbanx.com", "tradingshenzhen",
+                        "amazon.", "amzn.to", "mediamarkt", "dhgate", "gshopper", "aliexpress.", "banggood", "miravia")
+            mejor = ""
+            for a in soup.find_all("a", href=True):
+                href = a["href"].strip()
+                h = href.lower()
+                if "chinabay.es" in h or "t.me/" in h or not h.startswith("http"):
+                    continue
+                if any(p in h for p in patrones):
+                    txt = a.get_text(" ", strip=True).upper()
+                    if "VER OFERTA" in txt or "COMPRAR" in txt:
+                        mejor = href
+                        break
+                    mejor = mejor or href
+            if mejor:
+                url_final = mejor
+        # Tienda indicada en la ficha: "Tienda y envío" -> "Tradingshenzhen 🇨🇳" / "Gshopper Cn"
+        try:
+            marca = soup.find(string=re.compile(r"Tienda y env", re.I))
+            if marca:
+                for sig in marca.find_all_next(string=True, limit=8):
+                    t = str(sig).strip()
+                    if not t or re.search(r"Tienda y env|Compra en la tienda|Consulta", t, re.I):
+                        continue
+                    if len(t) < 40:
+                        if "🇨🇳" in t or re.search(r"\bcn\b", t, re.I):
+                            version_detectada = version_detectada or "CN"
+                        limpio = re.sub(r"[\U0001F1E6-\U0001F1FF]", "", t)
+                        limpio = re.sub(r"\s(CN|ES|EU)$", "", limpio.strip(), flags=re.IGNORECASE).strip()
+                        if limpio:
+                            fuente_detectada = normalize_text(limpio)
+                    break
+        except Exception:
+            pass
         elementos_texto = soup.select("p.elementor-heading-title, h2, h3, div.elementor-widget-heading")
         for elem in elementos_texto:
             txt = elem.get_text(strip=True)
@@ -362,7 +398,7 @@ def limpiar_url_sin_afiliado(url, fuente):
 
 
 # Hosts que son enlaces de Chinabay / acortadores con SU afiliado: si tras resolver seguimos en uno, no se importa.
-HOSTS_ENLACE_CHINABAY = ("chinabay.pro", "chinabay.es", "s.click.aliexpress.com", "s.zbanx.com", "bit.ly", "is.gd")
+HOSTS_ENLACE_CHINABAY = ("chinabay.pro", "chinabay.es", "s.click.aliexpress.com", "s.zbanx.com", "bit.ly", "is.gd", "tidd.ly", "awin1.com", "tradedoubler.com", "tradetracker.net")
 TIENDAS_POR_DOMINIO = [
     ("aliexpress", "Aliexpress"), ("amazon.", "Amazon"), ("amzn.to", "Amazon"), ("mediamarkt", "MediaMarkt"),
     ("dhgate", "DHGate"), ("tradingshenzhen", "Tradingshenzhen"), ("miravia", "Miravia"), ("gshopper", "Gshopper"),
@@ -403,18 +439,28 @@ def obtener_datos_finales(enlace_de_compra_importado, texto_item_original):
     fuente = "Chinabay"
     version = "Versión Global" if ("Europe" in texto_item_original or "Global" in texto_item_original) else ""
     url_procesar = enlace_de_compra_importado
-    dominios_resolver = ["s.zbanx.com", "s.click.aliexpress.com", "chinabay.pro", "bit.ly", "is.gd"]
-    if any(x in url_procesar for x in dominios_resolver):
-        url_procesar = resolver_redireccion_http(url_procesar)
+    dominios_resolver = ["s.zbanx.com", "s.click.aliexpress.com", "chinabay.pro", "bit.ly", "is.gd",
+                         "tidd.ly", "awin1.com", "tradedoubler", "tradetracker.net", "amzn.to", "go.skimresources.com"]
+
+    def _resolver_si_hace_falta(u):
+        # Se sigue la redirección si es un acortador/afiliado conocido o si el dominio no es una tienda reconocida.
+        if not u:
+            return u
+        host = urlparse(u).netloc.lower()
+        if "chinabay.es" in host:
+            return u
+        if any(x in u for x in dominios_resolver) or not any(k in host for k, _ in TIENDAS_POR_DOMINIO):
+            return resolver_redireccion_http(u)
+        return u
+
+    url_procesar = _resolver_si_hace_falta(url_procesar)
     if "chinabay.es" in url_procesar and "/wp-" not in url_procesar:
         fuente_int, version_int, url_int = analizar_pagina_interna(url_procesar)
         if fuente_int != "Chinabay":
             fuente = fuente_int
         if version_int:
             version = version_int
-        url_procesar = url_int
-        if any(x in url_procesar for x in dominios_resolver):
-            url_procesar = resolver_redireccion_http(url_procesar)
+        url_procesar = _resolver_si_hace_falta(url_int)
     # Si seguimos en un enlace de Chinabay (no se pudo resolver), NO se puede poner nuestro afiliado ni saber la tienda.
     if es_enlace_chinabay(url_procesar):
         return "", "", version
@@ -620,6 +666,9 @@ def obtener_productos_remotos():
                 elif fuente_real.strip().lower() in ["phone house", "phonehouse"]:
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_PHONE_HOUSE}"
                 elif fuente_real in ["Aliexpress", "AliExpress Plaza", "Mi Store"] or "aliexpress" in url_importada_sin_afiliado.lower():
+                    _m_ali = re.search(r"/item/(\d{10,})", url_importada_sin_afiliado)
+                    if _m_ali:
+                        url_importada_sin_afiliado = f"https://es.aliexpress.com/item/{_m_ali.group(1)}.html"
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_ALIEXPRESS}"
                 elif fuente_real == "Tradingshenzhen":
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_TRADINGSENZHEN}"
