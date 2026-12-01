@@ -69,6 +69,21 @@ ID_AFILIADO_FNAC = os.environ.get("AFF_FNAC", "")
 ID_AFILIADO_XIAOMI_STORE = os.environ.get("AFF_XIAOMI_STORE", "")
 ID_AFILIADO_ELCORTEINGLES = os.environ.get("AFF_ELCORTEINGLES", "")
 ID_AFILIADO_PHONE_HOUSE = os.environ.get("AFF_PHONEHOUSE", "")
+ID_AFILIADO_MIRAVIA = os.environ.get("AFF_MIRAVIA", "")
+ID_AFILIADO_CARREFOUR = os.environ.get("AFF_CARREFOUR", "")
+
+def _con_afiliado(url, aff):
+    """aff puede ser un enlace con {url} (se sustituye por la URL codificada, p. ej. un deeplink de Awin)
+    o un trozo de consulta (?ref=... / &ref=...) que se añade al final."""
+    if not aff:
+        return url
+    if "{url}" in aff:
+        return aff.replace("{url}", urllib.parse.quote(url, safe=""))
+    if "?" in url and aff.startswith("?"):
+        aff = "&" + aff[1:]
+    elif "?" not in url and not aff.startswith("?") and not aff.startswith("&"):
+        aff = "?" + aff
+    return f"{url}{aff}"
 if ID_AFILIADO_PHONE_HOUSE and not ID_AFILIADO_PHONE_HOUSE.startswith("?") and not ID_AFILIADO_PHONE_HOUSE.startswith("&"):
     ID_AFILIADO_PHONE_HOUSE = "?" + ID_AFILIADO_PHONE_HOUSE
 
@@ -711,10 +726,11 @@ def obtener_datos_remotos():
                     elif fuente == "Xiaomi Store" and ID_AFILIADO_XIAOMI_STORE:
                         url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_XIAOMI_STORE}"
                     elif fuente == "El Corte Inglés" and ID_AFILIADO_ELCORTEINGLES:
-                        aff = ID_AFILIADO_ELCORTEINGLES
-                        if "?" in url_importada_sin_afiliado and aff.startswith("?"):
-                            aff = "&" + aff[1:]
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{aff}"
+                        url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_ELCORTEINGLES)
+                    elif fuente == "Miravia" and ID_AFILIADO_MIRAVIA:
+                        url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_MIRAVIA)
+                    elif fuente == "Carrefour" and ID_AFILIADO_CARREFOUR:
+                        url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_CARREFOUR)
                     else:
                         url_sin_acortar_con_mi_afiliado = url_importada_sin_afiliado
 
@@ -910,10 +926,11 @@ def obtener_datos_remotos():
                     elif fuente == "Xiaomi Store" and ID_AFILIADO_XIAOMI_STORE:
                         url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_XIAOMI_STORE}"
                     elif fuente == "El Corte Inglés" and ID_AFILIADO_ELCORTEINGLES:
-                        aff = ID_AFILIADO_ELCORTEINGLES
-                        if "?" in url_importada_sin_afiliado and aff.startswith("?"):
-                            aff = "&" + aff[1:]
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{aff}"
+                        url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_ELCORTEINGLES)
+                    elif fuente == "Miravia" and ID_AFILIADO_MIRAVIA:
+                        url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_MIRAVIA)
+                    elif fuente == "Carrefour" and ID_AFILIADO_CARREFOUR:
+                        url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_CARREFOUR)
                     else:
                         url_sin_acortar_con_mi_afiliado = url_importada_sin_afiliado
 
