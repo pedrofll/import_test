@@ -365,6 +365,12 @@ def expandir_url(url: str) -> str:
         current = _unwrap_query_wrappers(current)
         h_cur = _host(current)
 
+        # Awin con 'ued=': el destino exacto ya viene en el enlace. Seguir la redirección
+        # puede acabar en otro artículo (AliExpress cambia el ID), así que se usa tal cual.
+        aw_directo = _extract_awin_destination(current)
+        if aw_directo and not _looks_like_resource(aw_directo):
+            return aw_directo
+
         # Preflight sin redirects (Location)
         if h_cur in SHORTENER_HOSTS:
             try:
