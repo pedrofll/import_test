@@ -482,6 +482,44 @@ def resolver_jerarquia(nombre_completo, cache_categorias):
     return id_cat_padre, id_cat_hijo, foto_final
 
 # --- FASE 1: SCRAPING ---
+_DRIVER = None
+
+def _cerrar_navegador():
+    global _DRIVER
+    try:
+        if _DRIVER is not None:
+            _DRIVER.quit()
+    except Exception:
+        pass
+    _DRIVER = None
+
+def _html_renderizado(url, espera=30):
+    """La web de origen pinta los productos con JavaScript (el HTML trae solo un esqueleto de carga).
+    Abre la página en Chrome y espera a que aparezcan las tarjetas."""
+    global _DRIVER
+    try:
+        if _DRIVER is None:
+            from selenium import webdriver
+            from selenium.webdriver.chrome.options import Options
+            opts = Options()
+            for a in ("--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu",
+                      "--window-size=1400,1000", "--lang=es-ES"):
+                opts.add_argument(a)
+            opts.add_argument("--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+            _DRIVER = webdriver.Chrome(options=opts)
+            _DRIVER.set_page_load_timeout(60)
+        _DRIVER.get(url)
+        fin = time.time() + espera
+        while time.time() < fin:
+            if _DRIVER.find_elements("css selector", "ul.grid li a.text-white"):
+                time.sleep(2)
+                break
+            time.sleep(1)
+        return _DRIVER.page_source or ""
+    except Exception as e:
+        print(f"   ⚠️ No se pudo abrir el navegador: {type(e).__name__}: {str(e)[:120]}", flush=True)
+        return ""
+
 def obtener_datos_remotos():
     print("--- FASE 1: ESCANEANDO COMPRAS SMARTPHONE ---")
 
@@ -518,14 +556,20 @@ def obtener_datos_remotos():
 
         try:
             r = requests.get(url_listado, headers=headers, timeout=30)
-            soup = BeautifulSoup(r.text, "lxml")
+            html_pagina = r.text
+            if "text-white" not in html_pagina or "animate-pulse" in html_pagina:
+                print("   ℹ️ La página carga los productos con JavaScript; se abre en el navegador...", flush=True)
+                html_r = _html_renderizado(url_listado)
+                if html_r:
+                    html_pagina = html_r
+            soup = BeautifulSoup(html_pagina, "lxml")
             items = soup.select("ul.grid li")
             print(f"✅ Items detectados: {len(items)}")
 
             # Fallback Next.js: si el HTML no trae <li> (hidrata por JS), sacamos datos de __NEXT_DATA__
             items_json = []
             if len(items) == 0:
-                items_json = extraer_items_next_data(r.text)
+                items_json = extraer_items_next_data(html_pagina)
                 print(f"✅ Items detectados (__NEXT_DATA__): {len(items_json)}")
 
             motivos = {}
@@ -716,7 +760,7 @@ def obtener_datos_remotos():
                 print(f"⚠️ {len(items)} elementos 'ul.grid li' pero 0 productos válidos. Motivos: {motivos}")
                 print(f"   Primer elemento (HTML): {str(items[0])[:700]}")
                 if not items_json:
-                    items_json = extraer_items_next_data(r.text)
+                    items_json = extraer_items_next_data(html_pagina)
                     print(f"   Intento __NEXT_DATA__: {len(items_json)} items")
             # Procesar items extraídos de __NEXT_DATA__ (cuando el HTML no trae el grid)
             for data in items_json:
@@ -848,6 +892,7 @@ def obtener_datos_remotos():
             print(f"❌ ERROR escaneando listado '{url_listado}': {e}")
             continue
 
+    _cerrar_navegador()
     productos_lista = []
     for p in productos_por_clave.values():
         paginas = p.get("paginas_origen")
