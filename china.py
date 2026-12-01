@@ -886,6 +886,7 @@ def sincronizar_productos(remotos):
     summary_actualizados = []
     summary_existentes = []
     summary_eliminados = []
+    _obsoletos_pend = []
 
     if not skip_inventory:
         for local in locales:
@@ -961,8 +962,23 @@ def sincronizar_productos(remotos):
                     summary_existentes.append({"nombre": local['name'], "id": local['id']})
             else:
                 if local.get('importado_de') == IMPORTADO_DE_FIJO:
-                    wcapi.delete(f"products/{local['id']}", params={"force": True})
-                    summary_eliminados.append({"nombre": local['name'], "id": local['id']})
+                    _obsoletos_pend.append(local)
+
+        # Obsoletos: solo si la lectura de hoy es fiable; a la papelera (recuperable).
+        if _obsoletos_pend:
+            _n = len(_obsoletos_pend)
+            _propios = max(len([l for l in locales if l.get('importado_de') == IMPORTADO_DE_FIJO]), 1)
+            if len(remotos) == 0:
+                print(f"\n🧹 Obsoletos: {_n} sin aparecer, pero hoy no se ha leído ningún producto. No se retira nada.", flush=True)
+            elif _n >= 10 and _n > 0.4 * _propios:
+                print(f"\n🧹 Obsoletos: {_n} de {_propios} sin aparecer; la lectura de hoy parece incompleta. No se retira nada.", flush=True)
+            else:
+                for _l in _obsoletos_pend:
+                    try:
+                        wcapi.delete(f"products/{_l['id']}", params={"force": False})
+                        summary_eliminados.append({"nombre": _l['name'], "id": _l['id']})
+                    except Exception as e:
+                        print(f"   ⚠️ No se pudo retirar ID {_l['id']}: {type(e).__name__}", flush=True)
 
         for remoto in remotos:
             if not remoto['_procesado']:
