@@ -843,7 +843,8 @@ def sincronizar_productos(remotos):
                         "enlace_de_compra_importado": str(meta.get('enlace_de_compra_importado', meta.get('enlace_importado', ''))).strip(),
                         "url_oferta_sin_acortar": str(meta.get('url_oferta_sin_acortar', meta.get('enlace_expandido', ''))).strip(),
                         "url_importada_sin_afiliado": str(meta.get('url_importada_sin_afiliado', '')).strip(),
-                        "foto_actual": ((p.get('images') or [{}])[0].get('src') or "")
+                        "foto_actual": ((p.get('images') or [{}])[0].get('src') or ""),
+                        "meta_actual": {k: str(meta.get(k, '') or '') for k in ("version", "url_importada_sin_afiliado", "url_sin_acortar_con_mi_afiliado", "url_oferta", "enlace_de_compra_importado", "url_oferta_sin_acortar", "enviado_desde")}
                     })
             if len(res) < 100:
                 break
@@ -912,6 +913,22 @@ def sincronizar_productos(remotos):
                 if abs(match['regular_price'] - local['regular_price']) > 0.01:
                     cambios_log.append(f"precio_original ({formatear_precio_str(local['regular_price'])} -> {formatear_precio_str(match['regular_price'])})")
 
+                _meta_nueva = {
+                    "version": match.get('version', ''),
+                    "url_importada_sin_afiliado": match.get('url_importada_sin_afiliado', ''),
+                    "url_sin_acortar_con_mi_afiliado": match.get('url_sin_acortar_con_mi_afiliado', ''),
+                    "url_oferta": match.get('url_oferta', ''),
+                    "enlace_de_compra_importado": match.get('enlace_de_compra_importado', ''),
+                    "url_oferta_sin_acortar": match.get('url_oferta_sin_acortar', ''),
+                }
+                _meta_dif = [{"key": k, "value": v} for k, v in _meta_nueva.items()
+                             if v and str(local.get('meta_actual', {}).get(k, '')) != str(v)]
+                if _meta_dif:
+                    try:
+                        wcapi.put(f"products/{local['id']}", {"meta_data": _meta_dif})
+                        cambios_log.append("enlaces/versión: " + ", ".join(m["key"] for m in _meta_dif))
+                    except Exception as e:
+                        print(f"    ⚠️ No se pudieron actualizar los enlaces de {local['name']}: {e}", flush=True)
                 _foto_c = match.get('image_original', '')
                 if match.get('foto_origen') == "carpeta" and es_url_carpeta(_foto_c) and not misma_foto_carpeta(local.get('foto_actual', ''), _foto_c):
                     try:
