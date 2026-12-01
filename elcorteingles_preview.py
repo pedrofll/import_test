@@ -338,7 +338,7 @@ def parse_products_from_plp_html(html: str, plp_url: str):
                     "enviado_desde_tg": "🇪🇸 España",
                     "precio_actual": precio_actual,
                     "precio_original": precio_original,
-                    "codigo_de_descuento": "OFERTA: PROMO.",
+                    "codigo_de_descuento": "OFERTA PROMO",
                     "imagen_producto": img_url,
                     "url_importada_sin_afiliado": url_clean,
                     "url_sin_acortar_con_mi_afiliado": add_affiliate(url_clean),
