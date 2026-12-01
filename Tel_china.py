@@ -1,4 +1,5 @@
 import os
+import afiliados
 import re
 import sys
 import asyncio
@@ -253,7 +254,8 @@ def construir_url_con_mi_afiliado(fuente: str, url_base: str) -> str:
     if f == "dhgate":
         base = (url_base or "").split("?")[0]
         return unir_afiliado(base, AFF_DHGATE)
-    return url_base
+    # Resto de tiendas (El Corte Inglés, Miravia, Carrefour, Xiaomi Store...): módulo común
+    return afiliados.con_mi_afiliado(url_base)
 
 
 def asegurar_url_no_truncada(url: str, fuente: str) -> str:
@@ -798,6 +800,16 @@ def detectar_fuente_por_url(url: str) -> str:
         return "Phone House"
     if "tradingshenzhen.com" in u:
         return "TradingShenzhen"
+    if "elcorteingles.es" in u:
+        return "El Corte Inglés"
+    if "miravia.es" in u:
+        return "Miravia"
+    if "carrefour.es" in u:
+        return "Carrefour"
+    if "pccomponentes.com" in u:
+        return "PcComponentes"
+    if "mi.com" in u:
+        return "Xiaomi Store"
     # ✅ NUEVO: DHGate
     if "dhgate.com" in u:
         return "Dhgate"

@@ -71,6 +71,10 @@ jobs:
           AFF_GSHOPPER: ${{ secrets.AFF_GSHOPPER }}
           AFF_XIAOMI_STORE: ${{ secrets.AFF_XIAOMI_STORE }}
           AFF_ELCORTEINGLES: ${{ secrets.AFF_ELCORTEINGLES }}
+          AFF_MIRAVIA: ${{ secrets.AFF_MIRAVIA }}
+          AFF_CARREFOUR: ${{ secrets.AFF_CARREFOUR }}
+          AFF_POWERPLANET: ${{ secrets.AFF_POWERPLANET }}
+          AFF_PCCOMPONENTES: ${{ secrets.AFF_PCCOMPONENTES }}
           
           
           

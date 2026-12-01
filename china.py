@@ -3,6 +3,7 @@ from bs4 import BeautifulSoup
 from woocommerce import API
 import os
 from imagenes_carpeta import url_imagen_carpeta
+import afiliados
 import time
 import re
 import smtplib
@@ -723,7 +724,7 @@ def obtener_productos_remotos():
                 else:
                     # Tienda sin programa de afiliado propio: URL limpia, sin los parámetros de Chinabay.
                     url_importada_sin_afiliado = quitar_tracking(url_importada_sin_afiliado)
-                    url_sin_acortar_con_mi_afiliado = url_importada_sin_afiliado
+                    url_sin_acortar_con_mi_afiliado = afiliados.con_mi_afiliado(url_importada_sin_afiliado)
 
                 url_oferta = acortar_url(url_sin_acortar_con_mi_afiliado)
 

@@ -71,6 +71,11 @@ jobs:
           AFF_CARREFOUR: ${{ secrets.AFF_CARREFOUR }}
           AFF_PHONEHOUSE: ${{ secrets.AFF_PHONEHOUSE }}
           AFF_SAMSUNG: ${{ secrets.AFF_SAMSUNG }}
+          AFF_POWERPLANET: ${{ secrets.AFF_POWERPLANET }}
+          AFF_PCCOMPONENTES: ${{ secrets.AFF_PCCOMPONENTES }}
+          AFF_GSHOPPER: ${{ secrets.AFF_GSHOPPER }}
+          AFF_DHGATE: ${{ secrets.AFF_DHGATE }}
+          AFF_TRADINGSENZHEN: ${{ secrets.AFF_TRADINGSENZHEN }}
           
 
         run: python compras.py
