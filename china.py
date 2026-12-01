@@ -8,7 +8,7 @@ import re
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from urllib.parse import urlparse, parse_qs, unquote, quote
+from urllib.parse import urlparse, parse_qs, parse_qsl, unquote, quote, urlencode, urlunparse
 from collections import defaultdict
 
 # --- CONFIGURACIÓN WORDPRESS ---
@@ -360,6 +360,43 @@ def limpiar_url_sin_afiliado(url, fuente):
 
     return url_dest
 
+
+# Hosts que son enlaces de Chinabay / acortadores con SU afiliado: si tras resolver seguimos en uno, no se importa.
+HOSTS_ENLACE_CHINABAY = ("chinabay.pro", "chinabay.es", "s.click.aliexpress.com", "s.zbanx.com", "bit.ly", "is.gd")
+TIENDAS_POR_DOMINIO = [
+    ("aliexpress", "Aliexpress"), ("amazon.", "Amazon"), ("amzn.to", "Amazon"), ("mediamarkt", "MediaMarkt"),
+    ("dhgate", "DHGate"), ("tradingshenzhen", "Tradingshenzhen"), ("miravia", "Miravia"), ("gshopper", "Gshopper"),
+    ("banggood", "Banggood"), ("pccomponentes", "PcComponentes"), ("fnac", "Fnac"), ("phonehouse", "Phone House"),
+    ("mi.com", "Mi Store"), ("xiaomi.com", "Mi Store"), ("eleczone", "Eleczone"), ("geekbuying", "Geekbuying"),
+]
+PARAMS_TRACKING = {"aff_fcid", "aff_fsk", "aff_platform", "aff_trace_key", "aff_short_key", "sk", "terminal_id", "afSmartRedirect",
+                   "aff", "affid", "aff_id", "affiliate", "ref", "tag", "partner", "aid", "pid", "cid", "fbclid", "gclid", "src",
+                   "utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "spm", "scm", "pvid", "algo_pvid"}
+
+def es_enlace_chinabay(url):
+    host = urlparse(url or "").netloc.lower()
+    return any(host == h or host.endswith("." + h) or host.endswith(h) for h in HOSTS_ENLACE_CHINABAY)
+
+def tienda_desde_url(url):
+    """Tienda real a la que va el enlace (nunca Chinabay). '' si no se reconoce."""
+    host = urlparse(url or "").netloc.lower()
+    if not host or es_enlace_chinabay(url):
+        return ""
+    for clave, nombre in TIENDAS_POR_DOMINIO:
+        if clave in host:
+            return nombre
+    partes = host.replace("www.", "").split(".")
+    return partes[-2].capitalize() if len(partes) >= 2 else ""
+
+def quitar_tracking(url):
+    """Quita parámetros de afiliado/seguimiento ajenos (p. ej. los de Chinabay) conservando el resto de la URL."""
+    try:
+        p = urlparse(url)
+        qs = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if k not in PARAMS_TRACKING and not k.lower().startswith(("utm_", "aff"))]
+        return urlunparse(p._replace(query=urlencode(qs), fragment=""))
+    except Exception:
+        return url
+
 def obtener_datos_finales(enlace_de_compra_importado, texto_item_original):
     if not enlace_de_compra_importado:
         return "", "Chinabay", ""
@@ -378,24 +415,18 @@ def obtener_datos_finales(enlace_de_compra_importado, texto_item_original):
         url_procesar = url_int
         if any(x in url_procesar for x in dominios_resolver):
             url_procesar = resolver_redireccion_http(url_procesar)
+    # Si seguimos en un enlace de Chinabay (no se pudo resolver), NO se puede poner nuestro afiliado ni saber la tienda.
+    if es_enlace_chinabay(url_procesar):
+        return "", "", version
     url_final = procesar_afiliados_inteligente(url_procesar)
-    url_lower = url_final.lower()
-    if "amazon" in url_lower or "amzn.to" in url_lower:
-        fuente = "Amazon"
-        version = "Versión Global"
-    elif "mediamarkt" in url_lower:
-        fuente = "MediaMarkt"
-        version = "Versión Global"
-    elif "dhgate" in url_lower:
-        fuente = "DHGate"
-        version = "Versión Global"
+    # La tienda es siempre la del enlace de destino, nunca Chinabay.
+    tienda = tienda_desde_url(url_procesar)
+    if tienda:
+        fuente = tienda
     elif fuente == "Chinabay":
-        if "aliexpress" in url_lower:
-            fuente = "AliExpress Plaza"
-        elif "miravia" in url_lower:
-            fuente = "Miravia"
-        elif "tradingshenzhen" in url_lower:
-            fuente = "Tradingshenzhen"
+        return "", "", version
+    if tienda in ("Amazon", "MediaMarkt", "DHGate"):
+        version = "Versión Global"
     return url_final, fuente, version
 
 # --- GESTOR DE CATEGORÍAS E IMÁGENES ---
@@ -572,6 +603,9 @@ def obtener_productos_remotos():
                     url_oferta_sin_acortar = resolver_redireccion_http(enlace_de_compra_importado)
 
                 url_final, fuente_real, version_real = obtener_datos_finales(enlace_de_compra_importado, item.get_text())
+                if not fuente_real:
+                    print(f"⛔ NO IMPORTADO {nombre_movil_final}: el enlace sigue siendo de Chinabay (no se pudo resolver la tienda real ni poner nuestro afiliado) -> {enlace_de_compra_importado}", flush=True)
+                    continue
                 if fuente_real == "Amazon":
                     url_importada_sin_afiliado = url_oferta_sin_acortar.split('#')[0].split('?')[0]
                 elif fuente_real.strip().lower() in ["phone house", "phonehouse"]:
@@ -585,13 +619,15 @@ def obtener_productos_remotos():
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_AMAZON}"
                 elif fuente_real.strip().lower() in ["phone house", "phonehouse"]:
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_PHONE_HOUSE}"
-                elif fuente_real in ["AliExpress Plaza", "Mi Store"] or url_importada_sin_afiliado.startswith(base_origen):
+                elif fuente_real in ["Aliexpress", "AliExpress Plaza", "Mi Store"] or "aliexpress" in url_importada_sin_afiliado.lower():
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_ALIEXPRESS}"
                 elif fuente_real == "Tradingshenzhen":
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_TRADINGSENZHEN}"
                 elif fuente_real == "DHGate":
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_DHGATE}"
                 else:
+                    # Tienda sin programa de afiliado propio: URL limpia, sin los parámetros de Chinabay.
+                    url_importada_sin_afiliado = quitar_tracking(url_importada_sin_afiliado)
                     url_sin_acortar_con_mi_afiliado = url_importada_sin_afiliado
 
                 url_oferta = acortar_url(url_sin_acortar_con_mi_afiliado)
