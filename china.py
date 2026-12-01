@@ -272,7 +272,7 @@ def analizar_pagina_interna(url_interna):
                     if "🇨🇳" in txt or "cn" in txt_lower.split():
                         version_detectada = "CN"
                     elif any(x in txt_lower for x in ["🇪🇸", "es", "🇪🇺", "global"]):
-                        version_detectada = "Versión Global"
+                        version_detectada = "Global"
                     nombre_limpio = txt
                     for f in ["🇨🇳", "🇪🇸", "🇪🇺", "🇫🇷", "🇮🇹"]:
                         nombre_limpio = nombre_limpio.replace(f, "")
@@ -422,6 +422,20 @@ def unir_afiliado_simple(url_base, aff):
     sep = "&" if "?" in base else "?"
     return base + (a if a[0] in "?&" and sep == a[0] else sep + a.lstrip("?&"))
 
+
+def _stem_imagen(url):
+    """'.../imagenes/xiaomi-17t.png' o '.../uploads/2026/12/xiaomi-17t-1.png' -> 'xiaomi-17t'"""
+    base = os.path.basename(urlparse(unquote(url or "")).path)
+    return os.path.splitext(base)[0].lower()
+
+def misma_foto_carpeta(url_actual, url_carpeta):
+    """True si la foto actual ya es (o viene de) la de la carpeta. WordPress puede añadir -1, -2 al nombre."""
+    a, c = _stem_imagen(url_actual), _stem_imagen(url_carpeta)
+    return bool(a and c and (a == c or re.fullmatch(re.escape(c) + r"(-\d+)?", a)))
+
+def es_url_carpeta(url):
+    return "raw.githubusercontent.com" in (url or "") and "/imagenes/" in (url or "")
+
 def es_enlace_chinabay(url):
     host = urlparse(url or "").netloc.lower()
     return any(host == h or host.endswith("." + h) or host.endswith(h) for h in HOSTS_ENLACE_CHINABAY)
@@ -450,7 +464,7 @@ def obtener_datos_finales(enlace_de_compra_importado, texto_item_original):
     if not enlace_de_compra_importado:
         return "", "Chinabay", ""
     fuente = "Chinabay"
-    version = "Versión Global" if ("Europe" in texto_item_original or "Global" in texto_item_original) else ""
+    version = "Global" if ("Europe" in texto_item_original or "Global" in texto_item_original) else ""
     url_procesar = enlace_de_compra_importado
     dominios_resolver = ["s.zbanx.com", "s.click.aliexpress.com", "chinabay.pro", "bit.ly", "is.gd",
                          "tidd.ly", "awin1.com", "tradedoubler", "tradetracker.net", "amzn.to", "go.skimresources.com"]
@@ -484,8 +498,14 @@ def obtener_datos_finales(enlace_de_compra_importado, texto_item_original):
         fuente = tienda
     elif fuente == "Chinabay":
         return "", "", version
+    if tienda == "Gshopper":
+        _u = url_procesar.lower()
+        if "global-version" in _u or "eu-version" in _u or "european-version" in _u:
+            version = "Global"
+        elif "cn-version" in _u or "chinese-version" in _u:
+            version = "CN"
     if tienda in ("Amazon", "MediaMarkt", "DHGate"):
-        version = "Versión Global"
+        version = "Global"
     return url_final, fuente, version
 
 # --- GESTOR DE CATEGORÍAS E IMÁGENES ---
@@ -542,7 +562,16 @@ def gestionar_jerarquia_e_imagen(marca, nombre_completo_movil, url_imagen_scrap)
         id_hijo = cat_hijo['id']
         if cat_hijo.get('image') and cat_hijo['image'].get('src'):
             imagen_final_url = cat_hijo['image']['src']
-            print(f"      [INFO] La subcategoría '{nombre_movil_bonito}' ya tiene imagen asignada.")
+            if es_url_carpeta(url_imagen_scrap) and not misma_foto_carpeta(imagen_final_url, url_imagen_scrap):
+                try:
+                    res_put = wcapi.put(f"products/categories/{id_hijo}", {"image": {"src": url_imagen_scrap}})
+                    if res_put.status_code in [200, 201]:
+                        imagen_final_url = (res_put.json().get('image') or {}).get('src') or url_imagen_scrap
+                        print(f"      🖼️ FOTO PUESTA (carpeta) en la subcategoría '{nombre_movil_bonito}'.", flush=True)
+                except Exception as e:
+                    print(f"      ⚠️ No se pudo poner la foto de la carpeta: {e}", flush=True)
+            else:
+                print(f"      [INFO] La subcategoría '{nombre_movil_bonito}' ya tiene imagen asignada.")
         else:
             exito_img = False
             for i in range(1, 6):
@@ -813,7 +842,8 @@ def sincronizar_productos(remotos):
                         "enviado_desde_tg": str(meta.get('enviado_desde_tg', '')).strip(),
                         "enlace_de_compra_importado": str(meta.get('enlace_de_compra_importado', meta.get('enlace_importado', ''))).strip(),
                         "url_oferta_sin_acortar": str(meta.get('url_oferta_sin_acortar', meta.get('enlace_expandido', ''))).strip(),
-                        "url_importada_sin_afiliado": str(meta.get('url_importada_sin_afiliado', '')).strip()
+                        "url_importada_sin_afiliado": str(meta.get('url_importada_sin_afiliado', '')).strip(),
+                        "foto_actual": ((p.get('images') or [{}])[0].get('src') or "")
                     })
             if len(res) < 100:
                 break
@@ -882,6 +912,15 @@ def sincronizar_productos(remotos):
                 if abs(match['regular_price'] - local['regular_price']) > 0.01:
                     cambios_log.append(f"precio_original ({formatear_precio_str(local['regular_price'])} -> {formatear_precio_str(match['regular_price'])})")
 
+                _foto_c = match.get('image_original', '')
+                if match.get('foto_origen') == "carpeta" and es_url_carpeta(_foto_c) and not misma_foto_carpeta(local.get('foto_actual', ''), _foto_c):
+                    try:
+                        wcapi.put(f"products/{local['id']}", {"images": [{"src": _foto_c}],
+                                                              "meta_data": [{"key": "foto_origen", "value": "carpeta"}]})
+                        print(f"    🖼️ FOTO PUESTA (carpeta): {local['name']} (ID: {local['id']})", flush=True)
+                        cambios_log.append("foto (carpeta)")
+                    except Exception as e:
+                        print(f"    ⚠️ No se pudo poner la foto de la carpeta a {local['name']}: {e}", flush=True)
                 if cambios_log:
                     sale_price_fmt = formatear_precio_str(match['price'])
                     regular_price_fmt = formatear_precio_str(match['regular_price'])
