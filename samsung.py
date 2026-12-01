@@ -1787,12 +1787,14 @@ def sincronizar(remotos):
     remote_by_key = {r["source_key"]: r for r in remotos}
     local_by_key = {build_local_key(l): l for l in locales}
 
-    # 1) Obsoletos
-    for key, local in local_by_key.items():
-        if key in remote_by_key:
-            continue
+    # 1) Obsoletos (solo si la lectura de hoy es fiable; a la papelera, recuperable)
+    _pend = [(k, l) for k, l in local_by_key.items() if k not in remote_by_key]
+    if _pend and (len(remotos) == 0 or (len(_pend) >= 10 and len(_pend) > 0.4 * max(len(local_by_key), 1))):
+        print(f"\n🧹 Obsoletos: {len(_pend)} sin aparecer, pero la lectura de hoy parece incompleta ({len(remotos)} remotos). No se retira nada.", flush=True)
+        _pend = []
+    for key, local in _pend:
         try:
-            wcapi.delete(f"products/{local['id']}", params={"force": True})
+            wcapi.delete(f"products/{local['id']}", params={"force": False})
             summary_eliminados.append({"nombre": local["nombre"], "id": local["id"]})
             print(f"🗑️ ELIMINADO (obsoleto) -> {local['nombre']} (ID: {local['id']})", flush=True)
         except Exception as e:

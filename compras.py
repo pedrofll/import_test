@@ -1042,6 +1042,8 @@ def sincronizar(remotos):
             _r['imagen'] = _ic
             _r['imagen_carpeta'] = _ic
 
+    _n_remotos_inicial = len(remotos)
+    _obsoletos_pend = []
     for local in propios_en_wc:
         meta = {m['key']: str(m['value']) for m in local.get('meta_data', [])}
         
@@ -1107,9 +1109,23 @@ def sincronizar(remotos):
             
             remotos.remove(match_remoto)
         else:
-            wcapi.delete(f"products/{local['id']}", params={"force": True})
-            summary_eliminados.append({"nombre": local['name'], "id": local['id']})
-            print(f"🗑️ ELIMINADO -> {local['name']} (ID: {local['id']})")
+            _obsoletos_pend.append(local)
+
+    # Obsoletos: se retiran solo si la lectura de hoy es fiable (evita vaciar la web si la página falla).
+    if _obsoletos_pend:
+        _n = len(_obsoletos_pend)
+        if _n_remotos_inicial == 0:
+            print(f"\n🧹 Obsoletos: {_n} sin aparecer, pero hoy no se ha leído ningún producto. No se retira nada.", flush=True)
+        elif _n >= 10 and _n > 0.4 * max(len(propios_en_wc), 1):
+            print(f"\n🧹 Obsoletos: {_n} de {len(propios_en_wc)} sin aparecer; la lectura de hoy parece incompleta. No se retira nada.", flush=True)
+        else:
+            for local in _obsoletos_pend:
+                try:
+                    wcapi.delete(f"products/{local['id']}", params={"force": False})  # a la papelera (recuperable)
+                    summary_eliminados.append({"nombre": local['name'], "id": local['id']})
+                    print(f"🗑️ RETIRADO (obsoleto, a la papelera) -> {local['name']} (ID: {local['id']})")
+                except Exception as e:
+                    print(f"   ⚠️ No se pudo retirar ID {local['id']}: {type(e).__name__}", flush=True)
 
     for p in remotos:
         _k = (_nombre_clave(p['nombre']), _gb(p['ram']), _gb(p['rom']), _tienda_clave(p['fuente']))
