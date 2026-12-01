@@ -74,15 +74,13 @@ ID_AFILIADO_CARREFOUR = os.environ.get("AFF_CARREFOUR", "")
 
 def _con_afiliado(url, aff):
     """aff puede ser un enlace con {url} (se sustituye por la URL codificada, p. ej. un deeplink de Awin)
-    o un trozo de consulta (?ref=... / &ref=...) que se añade al final."""
+    o el trozo que se pega tal cual al final de la URL (igual que en las demás tiendas)."""
     if not aff:
         return url
     if "{url}" in aff:
         return aff.replace("{url}", urllib.parse.quote(url, safe=""))
     if "?" in url and aff.startswith("?"):
         aff = "&" + aff[1:]
-    elif "?" not in url and not aff.startswith("?") and not aff.startswith("&"):
-        aff = "?" + aff
     return f"{url}{aff}"
 if ID_AFILIADO_PHONE_HOUSE and not ID_AFILIADO_PHONE_HOUSE.startswith("?") and not ID_AFILIADO_PHONE_HOUSE.startswith("&"):
     ID_AFILIADO_PHONE_HOUSE = "?" + ID_AFILIADO_PHONE_HOUSE
