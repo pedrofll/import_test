@@ -16,9 +16,9 @@ START_URL = (os.getenv("SOURCE_URL_SAMSUNG") or DEFAULT_START_URL).strip() or DE
 
 FUENTE = "Samsung"
 ID_IMPORTACION = START_URL.rstrip("/")
-ENVIADO_DESDE = "Espana"
-ENVIADO_DESDE_TG = "🇪🇸 Espana"
-VERSION = "Version Global"
+ENVIADO_DESDE = "España"
+ENVIADO_DESDE_TG = "🇪🇸 España"
+VERSION = "Global"
 CODIGO_DESCUENTO_DEFAULT = "OFERTA: PROMO."
 OBJETIVO = 120
 
