@@ -8,6 +8,7 @@ import time
 import math
 import hashlib
 import unicodedata
+from imagenes_carpeta import url_imagen_carpeta
 from bs4 import BeautifulSoup
 from datetime import datetime
 from woocommerce import API
@@ -1070,7 +1071,11 @@ async def main():
         id_hijo, imagen_subcategoria = obtener_o_crear_categoria_con_imagen(nombre, id_padre)
 
         foto_origen = "categoría" if imagen_subcategoria else ""
-        if not imagen_subcategoria:
+        _img_carpeta = url_imagen_carpeta(nombre)
+        if _img_carpeta:
+            # La foto propia de la carpeta imagenes/ gana siempre.
+            imagen_subcategoria, foto_origen = _img_carpeta, "carpeta"
+        elif not imagen_subcategoria:
             imagen_subcategoria, foto_origen = buscar_foto_tienda(nombre, url_importada_sin_afiliado, fuente)
         foto_tg = ""  # las fotos de Telegram no se usan
 
@@ -1192,9 +1197,9 @@ async def main():
                 metas_exist = {m.get("key"): m.get("value") for m in (producto_existente_match.get("meta_data") or [])}
                 tiene_foto = bool(producto_existente_match.get("images"))
                 foto_de_tienda = bool(metas_exist.get("foto_origen"))
-                _buenas = ("categoría", "web", "Chinabay", "PowerPlanet", "Phone House")
+                _buenas = ("categoría", "web", "Chinabay", "PowerPlanet", "Phone House", "carpeta")
                 _origen_actual = str(metas_exist.get("foto_origen") or "")
-                _mejorable = bool(_origen_actual) and _origen_actual not in _buenas and foto_origen in _buenas
+                _mejorable = (foto_origen == "carpeta" and _origen_actual != "carpeta") or (bool(_origen_actual) and _origen_actual not in _buenas and foto_origen in _buenas)
                 _marcado_sin_foto = str(metas_exist.get("sin_foto") or "") == "1"
                 _estado_actual = str(producto_existente_match.get("status") or "")
                 payload_foto = None

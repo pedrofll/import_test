@@ -2,6 +2,7 @@ import requests
 from bs4 import BeautifulSoup
 from woocommerce import API
 import os
+from imagenes_carpeta import url_imagen_carpeta
 import time
 import re
 import smtplib
@@ -25,6 +26,9 @@ URL_ORIGEN = os.environ.get("SOURCE_URL_CHINABAY", "")
 # ✅ Identificador estable para inventario (no debe depender de URL_ORIGEN)
 # Según tu spec: c) https://chinabay.es
 IMPORTADO_DE_FIJO = "https://chinabay.es"
+
+# Productos ya importados por otros scripts con los que NO se debe duplicar (mismo nombre + memoria + capacidad).
+ORIGENES_SIN_DUPLICAR = ("Telegram_Chinabay", "https://tradingshenzhen.com/", "https://tradingshenzhen.com")
 
 # --- PARÁMETROS DE AFILIADO (desde secrets) ---
 ID_AFILIADO_ALIEXPRESS = os.environ.get("AFF_ALIEXPRESS", "")
@@ -264,6 +268,8 @@ def _imagen_directa_valida(url):
     """Imagen original de la web de Chinabay (no miniatura de Elementor): WordPress la descarga directamente."""
     try:
         host = urlparse(URL_ORIGEN).netloc
+        if url.startswith("https://raw.githubusercontent.com/"):
+            return True
         return bool(host) and host in url and "/wp-content/uploads/" in url and "elementor/thumbs" not in url
     except Exception:
         return False
@@ -597,6 +603,11 @@ def obtener_productos_remotos():
                     _img_ficha = imagen_ficha_chinabay(enlace_de_compra_importado)
                     if _img_ficha:
                         img_src = _img_ficha
+                foto_origen_item = "Chinabay"
+                _img_carpeta = url_imagen_carpeta(nombre_movil_final)
+                if _img_carpeta:
+                    img_src = _img_carpeta
+                    foto_origen_item = "carpeta"
                 cupon = item.select_one("[data-coupon]")['data-coupon'] if item.select_one("[data-coupon]") else "OFERTA PROMO"
 
                 enviado_desde, enviado_desde_tg = calcular_enviado_desde(
@@ -631,6 +642,7 @@ def obtener_productos_remotos():
                     "price": precio_actual,
                     "regular_price": precio_regular,
                     "image_original": img_src,
+                    "foto_origen": foto_origen_item,
                     "url_short": url_oferta,
                     "enlace_de_compra_importado": enlace_de_compra_importado,
                     "url_oferta_sin_acortar": url_oferta_sin_acortar,
@@ -715,8 +727,10 @@ def sincronizar_productos(remotos):
                     break
                 for p in res_t:
                     meta_t = {m['key']: m['value'] for m in p.get('meta_data', [])}
-                    if str(meta_t.get('importado_de', '')).strip() == "Telegram_Chinabay":
+                    _imp_t = str(meta_t.get('importado_de', '')).strip()
+                    if _imp_t in ORIGENES_SIN_DUPLICAR:
                         telegram_existentes.append({
+                            "origen": _imp_t,
                             "id": p['id'],
                             "name": normalize_text(str(p['name'])).strip().lower(),
                             "memoria": normalize_memoria(meta_t.get('memoria', '')),
@@ -795,7 +809,7 @@ def sincronizar_productos(remotos):
                              and t['capacidad'] == normalize_memoria(remoto['capacidad'])), None)
                 if _dup:
                     remoto['_procesado'] = True
-                    print(f"    ⏭️ {remoto['name']} ya existe desde Telegram (ID: {_dup['id']}). No se duplica.", flush=True)
+                    print(f"    ⏭️ {remoto['name']} ya existe en la web ({_dup['origen']}, ID: {_dup['id']}). No se duplica.", flush=True)
                     summary_existentes.append({"nombre": remoto['name'], "id": _dup['id']})
                     if not _dup['tiene_foto'] and remoto.get('image_original') and _imagen_directa_valida(remoto['image_original']):
                         payload_t = {"images": [{"src": remoto['image_original']}],
@@ -826,7 +840,7 @@ def sincronizar_productos(remotos):
                     "images": [{"src": img_final}] if img_final else [],
                     "meta_data": [
                         {"key": "importado_de", "value": IMPORTADO_DE_FIJO},
-                        {"key": "foto_origen", "value": "Chinabay"},
+                        {"key": "foto_origen", "value": remoto.get("foto_origen", "Chinabay")},
                         {"key": "source_url_origen", "value": URL_ORIGEN},
                         {"key": "url_oferta", "value": remoto['url_oferta']},
                         {"key": "enlace_importado", "value": remoto['enlace_de_compra_importado']},
