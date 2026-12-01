@@ -1882,9 +1882,10 @@ def sincronizar(remotos):
                         payload["meta_data"].append({"key": k, "value": v})
 
                 current_img_meta = str(meta.get("imagen_producto", "") or "")
-                if current_img_meta != str(img_final_producto):
+                if img_final_producto and current_img_meta != str(img_final_producto):
+                    cambios.append(f"imagen_producto: {current_img_meta or '-'} -> {img_final_producto}")
                     payload["meta_data"].append({"key": "imagen_producto", "value": img_final_producto})
-                    payload["images"] = ([{"src": img_final_producto}] if img_final_producto else [])
+                    payload["images"] = [{"src": img_final_producto}]
 
                 if cambios:
                     wcapi.put(f"products/{match['id']}", payload)
