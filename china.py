@@ -40,6 +40,8 @@ def _unir_aff(url, aff):
     a = (aff or "").strip()
     if not a:
         return url
+    if a[0] in "/#":   # el secreto es un trozo de ruta (p. ej. /ref=nosim?tag=...): se pega tal cual
+        return url + a
     if a[0] in "?&":
         a = a[1:]
     return url + ("&" if "?" in url else "?") + a
@@ -181,13 +183,13 @@ def procesar_afiliados_inteligente(url):
             url_base = url.split('.html')[0] + '.html'
         else:
             url_base = url.split('?')[0]
-        return f"{url_base}{ID_AFILIADO_DHGATE}"
+        return _unir_aff(url_base, ID_AFILIADO_DHGATE)
     if 'mediamarkt.es' in url_lower:
         if '.html' in url:
             url_base = url.split('.html')[0] + '.html'
         else:
             url_base = url.split('?')[0]
-        return f"{url_base}{ID_AFILIADO_MEDIAMARKT}"
+        return _unir_aff(url_base, ID_AFILIADO_MEDIAMARKT)
     if 'tradetracker.net' in url:
         try:
             parsed = urlparse(url)
@@ -716,22 +718,22 @@ def obtener_productos_remotos():
                     url_importada_sin_afiliado = limpiar_url_sin_afiliado(url_oferta_sin_acortar, fuente_real)
 
                 if fuente_real == "MediaMarkt":
-                    url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_MEDIAMARKT}"
+                    url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_MEDIAMARKT)
                 elif fuente_real == "Amazon":
-                    url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_AMAZON}"
+                    url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_AMAZON)
                 elif fuente_real.strip().lower() in ["phone house", "phonehouse"]:
-                    url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_PHONE_HOUSE}"
+                    url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_PHONE_HOUSE)
                 elif fuente_real in ["Aliexpress", "AliExpress Plaza", "Mi Store"] or "aliexpress" in url_importada_sin_afiliado.lower():
                     _m_ali = re.search(r"/item/(\d{10,})", url_importada_sin_afiliado)
                     if _m_ali:
                         url_importada_sin_afiliado = f"https://es.aliexpress.com/item/{_m_ali.group(1)}.html"
                     url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_ALIEXPRESS)
                 elif fuente_real == "Tradingshenzhen":
-                    url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_TRADINGSENZHEN}"
+                    url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_TRADINGSENZHEN)
                 elif fuente_real == "Gshopper":
                     url_sin_acortar_con_mi_afiliado = unir_afiliado_simple(url_importada_sin_afiliado, ID_AFILIADO_GSHOPPER)
                 elif fuente_real == "DHGate":
-                    url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_DHGATE}"
+                    url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_DHGATE)
                 else:
                     # Tienda sin programa de afiliado propio: URL limpia, sin los parámetros de Chinabay.
                     url_importada_sin_afiliado = quitar_tracking(url_importada_sin_afiliado)
