@@ -10,7 +10,7 @@ import math
 import hashlib
 import unicodedata
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre
+from nombres import quitar_5g, clave_nombre, nombre_original
 from bs4 import BeautifulSoup
 from datetime import datetime
 from woocommerce import API
@@ -1148,6 +1148,7 @@ async def main():
             "categories": [{"id": id_padre}, {"id": id_hijo}],
             "images": [{"src": imagen_subcategoria}] if imagen_subcategoria else [],
             "meta_data": [
+                {"key": "_odm_nombre_original", "value": nombre_original(nombre)},
                 {"key": "memoria", "value": memoria},
                 {"key": "capacidad", "value": capacidad},
                 {"key": "version", "value": version},

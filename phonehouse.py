@@ -1,6 +1,6 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre
+from nombres import quitar_5g, clave_nombre, nombre_original
 import time
 import re
 import math
@@ -1451,6 +1451,7 @@ def sincronizar(remotos):
                     "categories": [{"id": id_padre}, {"id": id_hijo}] if id_hijo else ([{"id": id_padre}] if id_padre else []),
                     "images": [{"src": img_final_producto}] if img_final_producto else [],
                     "meta_data": [
+                        {"key": "_odm_nombre_original", "value": nombre_original(r["nombre"])},
                         {"key": "nombre_movil_final", "value": r["nombre"]},
                         {"key": "importado_de", "value": ID_IMPORTACION},
                         {"key": "fecha", "value": r["fecha"]},

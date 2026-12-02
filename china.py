@@ -3,7 +3,7 @@ from bs4 import BeautifulSoup
 from woocommerce import API
 import os
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre
+from nombres import quitar_5g, clave_nombre, nombre_original
 import afiliados
 import time
 import re
@@ -1048,6 +1048,7 @@ def sincronizar_productos(remotos):
                         {"key": "url_importada_sin_afiliado", "value": remoto['url_importada_sin_afiliado']},
                         {"key": "url_sin_acortar_con_mi_afiliado", "value": remoto['url_sin_acortar_con_mi_afiliado']},
                         {"key": "fuente", "value": remoto['source']},
+                        {"key": "_odm_nombre_original", "value": nombre_original(remoto['name'])},
                         {"key": "memoria", "value": remoto['memoria']},
                         {"key": "capacidad", "value": remoto['capacidad']},
                         {"key": "precio_actual", "value": sale_price_fmt},

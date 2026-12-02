@@ -9,12 +9,23 @@ import re
 _RE_5G = re.compile(r"(?<![A-Za-z0-9])5\s?G(?![A-Za-z0-9])", re.I)
 
 
+_ORIGINALES = {}
+
+
+def nombre_original(nombre_limpio):
+    """Nombre tal como venía de la tienda (con 5G) para un nombre ya limpio; si no se vio, el mismo."""
+    return _ORIGINALES.get(str(nombre_limpio or ""), str(nombre_limpio or ""))
+
+
 def quitar_5g(nombre):
     """'Samsung Galaxy A57 5G' -> 'Samsung Galaxy A57'; 'Redmi Note 17 4G' se queda igual."""
     t = str(nombre or "")
     t = _RE_5G.sub(" ", t)
     t = re.sub(r"\(\s*\)", "", t)
-    return re.sub(r"\s+", " ", t).strip(" -–·,")
+    limpio = re.sub(r"\s+", " ", t).strip(" -–·,")
+    if limpio and limpio != str(nombre or "").strip():
+        _ORIGINALES[limpio] = str(nombre).strip()
+    return limpio
 
 
 def clave_nombre(nombre):
