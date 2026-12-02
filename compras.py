@@ -95,9 +95,10 @@ def _con_afiliado(url, aff):
         return url
     if "{url}" in aff:
         return aff.replace("{url}", urllib.parse.quote(url, safe=""))
-    if "?" in url and aff.startswith("?"):
-        aff = "&" + aff[1:]
-    return f"{url}{aff}"
+    aff = aff.strip()
+    if aff[:1] in ("?", "&"):
+        aff = aff[1:]
+    return url + ("&" if "?" in url else "?") + aff
 if ID_AFILIADO_PHONE_HOUSE and not ID_AFILIADO_PHONE_HOUSE.startswith("?") and not ID_AFILIADO_PHONE_HOUSE.startswith("&"):
     ID_AFILIADO_PHONE_HOUSE = "?" + ID_AFILIADO_PHONE_HOUSE
 
