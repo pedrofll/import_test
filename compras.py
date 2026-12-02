@@ -513,7 +513,7 @@ def _cerrar_navegador():
         pass
     _DRIVER = None
 
-def _html_renderizado(url, espera=30):
+def _html_renderizado(url, espera=30, css="ul.grid li a[href]"):
     """La web de origen pinta los productos con JavaScript (el HTML trae solo un esqueleto de carga).
     Abre la página en Chrome y espera a que aparezcan las tarjetas."""
     global _DRIVER
@@ -531,7 +531,7 @@ def _html_renderizado(url, espera=30):
         _DRIVER.get(url)
         fin = time.time() + espera
         while time.time() < fin:
-            if _DRIVER.find_elements("css selector", "ul.grid li a[href]"):
+            if _DRIVER.find_elements("css selector", css):
                 time.sleep(2)
                 break
             time.sleep(1)
@@ -576,6 +576,214 @@ def _limpiar_enlace_tienda(url, fuente):
             return ""  # portada o redirección genérica, no es la ficha del móvil
     return u
 
+
+# ---------------------------------------------------------------------------
+#  Ofertas por tienda desde la ficha de cada modelo (/telefonos/<modelo>)
+#  El listado /ofertas solo trae 1-2 tiendas por modelo; la ficha trae todas, cada una con su enlace.
+# ---------------------------------------------------------------------------
+MAX_OFERTAS_POR_VARIANTE = 5
+_FICHAS_FALLIDAS = set()   # modelos cuya ficha no se pudo leer hoy: no se retiran sus productos como obsoletos
+_RE_EXCLUIDO_FICHA = re.compile(r"\bdreame\b", re.I)
+_FUENTES_ES_6 = ["MediaMarkt", "AliExpress Plaza", "PcComponentes", "Fnac", "Amazon", "Phone House"]
+
+def _num_eur(txt):
+    m = re.search(r"(\d[\d\.]*)(?:,(\d+))?\s*€", txt or "")
+    if not m:
+        return None
+    ent = m.group(1).replace(".", "")
+    return float(f"{ent}.{m.group(2)}") if m.group(2) else float(ent)
+
+def _variante(txt):
+    """'12/256GB' -> ('12 GB', '256 GB'); '12/1TB' -> ('12 GB', '1TB')."""
+    m = re.search(r"(\d+)\s*/\s*(\d+)\s*(GB|TB)", txt or "", re.I)
+    if not m:
+        return None
+    ram = f"{m.group(1)} GB"
+    rom = f"{m.group(2)}TB" if m.group(3).upper() == "TB" else f"{m.group(2)} GB"
+    return ram, rom
+
+def _fmt_precio(v):
+    return str(int(v)) if float(v).is_integer() else f"{v:.2f}"
+
+def extraer_ofertas_ficha(html):
+    """Lee el bloque 'Mejores precios y ofertas del <móvil>' de la ficha.
+    Devuelve [{fuente, p_act, p_reg, ram, rom, cup, url_imp}]. Ficha con tarjeta destacada (la más barata, con su
+    precio anterior) y una fila por tienda (con % de descuento; el precio anterior se deduce del de referencia)."""
+    soup = BeautifulSoup(html, "lxml")
+    h2 = next((h for h in soup.find_all("h2") if re.search(r"mejores precios", h.get_text(" "), re.I)), None)
+    if h2 is None or h2.parent is None:
+        return []
+    caja = h2.parent
+    refs = {}      # (ram, rom) -> precio anterior de referencia
+    ofertas = []
+
+    for card in caja.find_all("div", recursive=False):
+        a = card.find("a", href=True)
+        if a is None:
+            continue
+        m = re.search(r"En\s+(.+?)\s+por\s", a.get_text(" ", strip=True))
+        var = _variante(card.get_text(" ", strip=True))
+        precio = _num_eur(a.get_text(" ", strip=True))
+        if not (m and var and precio):
+            continue
+        tachado = card.select_one(".line-through")
+        p_reg = _num_eur(tachado.get_text(" ", strip=True)) if tachado else None
+        btn = card.find("button")
+        cup = btn.get_text(strip=True) if btn else ""
+        if not re.fullmatch(r"[A-Za-z0-9_-]{3,20}", cup or ""):
+            cup = "OFERTA PROMO"
+        fuente = m.group(1).strip()
+        if fuente.lower() == "aliexpress":
+            fuente = "AliExpress Plaza"
+        if p_reg:
+            refs[var] = p_reg
+        ofertas.append({"fuente": fuente, "p_act": precio, "p_reg": p_reg or precio, "ram": var[0], "rom": var[1],
+                        "cup": cup, "url_imp": a["href"], "pct": None})
+
+    for li in caja.select("ul > li"):
+        a = li.find("a", href=True)
+        tienda = li.find("p")
+        if a is None or tienda is None:
+            continue
+        precio = _num_eur(a.get_text(" ", strip=True))
+        var = _variante(li.get_text(" ", strip=True))
+        mp = re.search(r"(\d+(?:,\d+)?)\s*%", li.get_text(" ", strip=True))
+        if not (precio and var):
+            continue
+        pct = float(mp.group(1).replace(",", ".")) if mp else None
+        ofertas.append({"fuente": tienda.get_text(" ", strip=True), "p_act": precio, "p_reg": None, "ram": var[0],
+                        "rom": var[1], "cup": "OFERTA PROMO", "url_imp": a["href"], "pct": pct})
+
+    for o in ofertas:
+        if o["p_reg"] is None:
+            ref = refs.get((o["ram"], o["rom"]))
+            if ref:
+                o["p_reg"] = ref
+            elif o["pct"] and 0 < o["pct"] < 90:
+                o["p_reg"] = round(o["p_act"] / (1 - o["pct"] / 100.0) / 10.0) * 10.0
+            else:
+                o["p_reg"] = o["p_act"]
+    return ofertas
+
+def _enlaces_oferta(fuente, url_imp):
+    """Del enlace de la ficha al enlace limpio de la tienda y al propio con mi afiliado (misma lógica que el listado).
+    Devuelve (url_exp, sin_afiliado, con_mi_afiliado, url_oferta_acortada) o None si no se puede limpiar."""
+    url_exp = expandir_url(url_imp)
+    host = urllib.parse.urlparse(url_exp or "").netloc.lower()
+    if not url_exp or any(x in host for x in ("awin1.com", "topesdg.link", "is.gd", "tradedoubler")):
+        return None
+    fn = (fuente or "").strip().lower()
+    u = url_exp
+    if fuente == "MediaMarkt":
+        u = url_exp.split("?")[0]
+    elif fuente == "AliExpress Plaza":
+        u = url_exp.split(".html")[0] + ".html" if ".html" in url_exp else url_exp.split("?")[0]
+    elif fuente == "Fnac":
+        if "&sv_" in url_exp:
+            u = url_exp.split("&sv_")[0] + "&"
+        elif "?sv_" in url_exp:
+            u = url_exp.split("?sv_")[0]
+        else:
+            u = url_exp.split("?")[0]
+    elif fuente in ["PcComponentes", "Amazon", "Phone House"] or fn == "xiaomi store" or fn == "joom" or "joom.com/" in url_exp:
+        u = url_exp.split("?")[0]
+    u = _limpiar_enlace_tienda(u, fuente)
+    if not u:
+        return None
+    if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
+        con = f"{u}{ID_AFILIADO_MEDIAMARKT}"
+    elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
+        con = f"{u}{ID_AFILIADO_ALIEXPRESS}"
+    elif fuente == "Fnac" and ID_AFILIADO_FNAC:
+        aff = ID_AFILIADO_FNAC
+        if u.endswith("&") and aff.startswith("?"):
+            aff = aff[1:]
+        elif ("?" in u) and aff.startswith("?") and (not u.endswith("&")):
+            aff = "&" + aff[1:]
+        con = f"{u}{aff}"
+    elif fuente == "Amazon" and ID_AFILIADO_AMAZON:
+        con = f"{u}{ID_AFILIADO_AMAZON}"
+    elif fuente == "Phone House" and ID_AFILIADO_PHONE_HOUSE:
+        con = f"{u}{ID_AFILIADO_PHONE_HOUSE}"
+    elif fuente == "Xiaomi Store" and ID_AFILIADO_XIAOMI_STORE:
+        con = f"{u}{ID_AFILIADO_XIAOMI_STORE}"
+    elif fuente == "El Corte Inglés" and ID_AFILIADO_ELCORTEINGLES:
+        con = _con_afiliado(u, ID_AFILIADO_ELCORTEINGLES)
+    elif fuente == "Miravia" and ID_AFILIADO_MIRAVIA:
+        con = _con_afiliado(u, ID_AFILIADO_MIRAVIA)
+    elif fuente == "Carrefour" and ID_AFILIADO_CARREFOUR:
+        con = _con_afiliado(u, ID_AFILIADO_CARREFOUR)
+    else:
+        con = afiliados.con_mi_afiliado(u)
+    return url_exp, u, con, acortar_url(con)
+
+def _html_ficha(url):
+    for _ in range(2):
+        try:
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "es-ES,es;q=0.9"}, timeout=40)
+            if r.status_code == 200 and re.search(r"mejores precios", r.text, re.I):
+                return r.text
+        except Exception:
+            pass
+        time.sleep(1.5)
+    return _html_renderizado(url, espera=20, css="ul > li a[href][rel*=sponsored]")
+
+def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
+    """modelos: {url_ficha: (nombre, imagen)}. Por cada modelo, hasta MAX_OFERTAS_POR_VARIANTE tiendas por variante
+    (RAM/almacenamiento), las más baratas, una oferta por tienda."""
+    print("-" * 60)
+    print(f"Fichas de modelo: {len(modelos)}. Se leen las tiendas de cada una (máx. {MAX_OFERTAS_POR_VARIANTE} por variante)...", flush=True)
+    nuevas = 0
+    for url_ficha, (nombre, img) in modelos.items():
+        time.sleep(0.4)
+        html_f = _html_ficha(url_ficha)
+        ofertas = extraer_ofertas_ficha(html_f) if html_f else []
+        if not ofertas:
+            _FICHAS_FALLIDAS.add(clave_nombre(nombre))
+            print(f"   ⚠️ {nombre}: no se pudieron leer las tiendas de la ficha ({url_ficha}). Sus productos actuales no se retiran hoy.", flush=True)
+            continue
+        por_var = {}
+        for o in ofertas:
+            por_var.setdefault((o["ram"], o["rom"]), []).append(o)
+        for (ram, rom), lista in por_var.items():
+            lista.sort(key=lambda x: x["p_act"])
+            usadas = {k for k in productos_por_clave if k.startswith(f"{nombre}|{ram}|{rom}|".lower())}
+            huecos = MAX_OFERTAS_POR_VARIANTE - len(usadas)
+            for o in lista:
+                if huecos <= 0:
+                    break
+                fuente = o["fuente"]
+                clave = f"{nombre}|{ram}|{rom}|{fuente}".lower()
+                if clave in usadas:
+                    continue
+                if o["p_reg"] and o["p_act"] < 0.35 * o["p_reg"]:
+                    print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({o['p_act']} frente a {o['p_reg']}). No se importa.", flush=True)
+                    continue
+                enl = _enlaces_oferta(fuente, o["url_imp"])
+                if enl is None:
+                    print(f"   ⏭️ {nombre} ({fuente}): enlace que no lleva a la ficha del móvil. No se importa.", flush=True)
+                    continue
+                url_exp, sin_afil, con_afil, url_oferta = enl
+                ver = "Versión Global" if fuente in _FUENTES_ES_6 else "Global Version"
+                p_act, p_reg = _fmt_precio(o["p_act"]), _fmt_precio(o["p_reg"])
+                print(f"Detectado {nombre} (ficha del modelo)")
+                print(f"1) Nombre: {nombre}  2) Memoria: {ram}  3) Capacidad: {rom}  4) Versión: {ver}  5) Fuente: {fuente}")
+                print(f"6) Precio actual: {p_act}  7) Precio original: {p_reg}  8) Código de descuento: {o['cup']}")
+                print(f"13) URL importada sin afiliado: {sin_afil}")
+                print(f"15) URL acortada con mi afiliado: {url_oferta}")
+                print("17) Encolado para comparar con base de datos...")
+                print("-" * 60)
+                productos_por_clave[clave] = {
+                    "nombre": nombre, "p_act": p_act, "p_reg": p_reg, "ram": ram, "rom": rom, "ver": ver, "fuente": fuente,
+                    "cup": o["cup"], "url_exp": url_exp, "url_imp": o["url_imp"], "url_importada_sin_afiliado": sin_afil,
+                    "url_sin_acortar_con_mi_afiliado": con_afil, "url_oferta": url_oferta, "imagen": img,
+                    "enviado_desde": "España", "enviado_desde_tg": "🇪🇸 España", "paginas_origen": {"ficha"},
+                }
+                usadas.add(clave)
+                huecos -= 1
+                nuevas += 1
+    print(f"✅ Ofertas añadidas desde las fichas de modelo: {nuevas}", flush=True)
+
 def obtener_datos_remotos():
     print("--- FASE 1: ESCANEANDO COMPRAS SMARTPHONE ---")
 
@@ -599,6 +807,7 @@ def obtener_datos_remotos():
     # Deduplicamos por (nombre + ram + rom + fuente) para evitar dobles altas si el mismo producto aparece
     # en varias páginas (ofertas + marca, etc.). Para trazabilidad, acumulamos el/los orígenes en 'paginas_origen'.
     productos_por_clave = {}
+    modelos_fichas = {}
     fuentes_6_principales = ["MediaMarkt", "AliExpress Plaza", "PcComponentes", "Fnac", "Amazon", "Phone House"]
 
     if not URLS_PAGINAS:
@@ -621,6 +830,21 @@ def obtener_datos_remotos():
             soup = BeautifulSoup(html_pagina, "lxml")
             items = soup.select("ul.grid li")
             print(f"✅ Items detectados: {len(items)}")
+            for _it in items:
+                try:
+                    _a = _it.select_one("a[href^='/telefonos/']")
+                    _p = _a.select_one("p.font-bold") if _a else None
+                    if _a is not None and _p is not None:
+                        _nom = _normalizar_nombre(_p.get_text(strip=True))
+                        _im = _it.select_one("img")
+                        _src = _im["src"] if _im and _im.get("src") else ""
+                        if "url=" in _src:
+                            _q = urllib.parse.parse_qs(urllib.parse.urlparse(_src).query)
+                            _src = _q["url"][0] if "url" in _q else _src
+                        if not any(k in _nom.upper() for k in ["TAB", "IPAD", "PAD"]) and not _RE_EXCLUIDO_FICHA.search(_nom):
+                            modelos_fichas.setdefault(urllib.parse.urljoin(url_listado, _a["href"]), (_nom, _src))
+                except Exception:
+                    continue
 
             # Fallback Next.js: si el HTML no trae <li> (hidrata por JS), sacamos datos de __NEXT_DATA__
             items_json = []
@@ -977,6 +1201,10 @@ def obtener_datos_remotos():
             print(f"❌ ERROR escaneando listado '{url_listado}': {e}")
             continue
 
+    try:
+        _anadir_ofertas_de_fichas(productos_por_clave, modelos_fichas)
+    except Exception as e:
+        print(f"⚠️ No se pudieron añadir ofertas desde las fichas: {type(e).__name__}: {str(e)[:120]}", flush=True)
     _cerrar_navegador()
     productos_lista = []
     for p in productos_por_clave.values():
@@ -1112,6 +1340,9 @@ def sincronizar(remotos):
                 summary_ignorados.append({"nombre": local['name'], "id": local['id']})
             
             remotos.remove(match_remoto)
+        elif clave_nombre(local['name']) in _FICHAS_FALLIDAS:
+            # La ficha de este modelo no se pudo leer hoy: no sabemos si sus ofertas siguen, no se toca.
+            summary_ignorados.append({"nombre": local['name'], "id": local['id']})
         else:
             _obsoletos_pend.append(local)
 
