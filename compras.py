@@ -89,7 +89,7 @@ ID_AFILIADO_ELCORTEINGLES = os.environ.get("AFF_ELCORTEINGLES", "")
 # Phone House ya no tiene afiliación: los enlaces van limpios (…/p), se ignore o no AFF_PHONEHOUSE
 ID_AFILIADO_PHONE_HOUSE = ""
 ID_AFILIADO_MIRAVIA = os.environ.get("AFF_MIRAVIA", "")
-ID_AFILIADO_CARREFOUR = os.environ.get("AFF_CARREFOUR", "")
+ID_AFILIADO_CARREFOUR = ""  # Carrefour no tiene afiliación: enlace limpio, se ignore o no el secreto
 
 def _con_afiliado(url, aff):
     """aff puede ser un enlace con {url} (se sustituye por la URL codificada, p. ej. un deeplink de Awin)
