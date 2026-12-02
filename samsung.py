@@ -1,6 +1,6 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre, nombre_original
+from nombres import quitar_5g, clave_nombre, nombre_original, es_excluido
 import re
 import time
 import math
@@ -855,6 +855,8 @@ def extraer_model_code(text: str) -> str:
 
 
 def should_skip_by_name(nombre: str) -> bool:
+    if es_excluido(nombre):
+        return True
     u = (nombre or "").upper()
     return any(x in u for x in [" TAB", "IPAD", " PAD", "WATCH", "BUDS", "RING"]) or u.startswith("TAB ")
 

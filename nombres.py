@@ -36,3 +36,13 @@ def quitar_5g(nombre):
 def clave_nombre(nombre):
     """Clave para comparar nombres: minúsculas, sin 5G, sin espacios sobrantes."""
     return re.sub(r"\s+", " ", quitar_5g(nombre).lower()).strip()
+
+
+# Marcas/productos que no se quieren importar (el nombre se compara sin mayúsculas, por palabra completa).
+EXCLUIDOS = ("dreame",)
+
+
+def es_excluido(nombre):
+    """True si el nombre es de un producto que no queremos (p. ej. 'Dreame E1')."""
+    t = str(nombre or "").lower()
+    return any(re.search(r"(?<![a-z0-9])" + re.escape(x) + r"(?![a-z0-9])", t) for x in EXCLUIDOS)

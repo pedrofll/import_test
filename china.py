@@ -3,7 +3,7 @@ from bs4 import BeautifulSoup
 from woocommerce import API
 import os
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre, nombre_original
+from nombres import quitar_5g, clave_nombre, nombre_original, es_excluido
 import afiliados
 import time
 import re
@@ -771,6 +771,10 @@ def obtener_productos_remotos():
                 print(f"15) Enviado desde: {enviado_desde}")
                 print(f"15) Encolado para comparar con base de datos...", flush=True)
                 print("-" * 60, flush=True)
+
+                if es_excluido(nombre_movil_final):
+                    print(f"⛔ EXCLUIDO (lista de marcas no deseadas): {nombre_movil_final}")
+                    continue
 
                 item_data = {
                     "name": quitar_5g(nombre_movil_final),
