@@ -646,6 +646,18 @@ def _quitar_rastreo(url):
     except Exception:
         return url
 
+_RE_RASTREO_FNAC = re.compile(r"^(sv_.*|aw.*|origin|sn|utm_.*|clickref\d*)$", re.I)
+
+def _limpiar_fnac(url):
+    """Fnac: quita el seguimiento de comprasmart (sv_campaign_id, awc, origin...) y conserva solo el oref del producto.
+    Si no, al añadir mi afiliado quedaría sv_campaign_id duplicado y la comisión podría ir a comprasmart."""
+    try:
+        pu = urllib.parse.urlparse(url)
+        q = [(k, v) for k, v in urllib.parse.parse_qsl(pu.query, keep_blank_values=True) if not _RE_RASTREO_FNAC.match(k)]
+        return urllib.parse.urlunparse(pu._replace(query=urllib.parse.urlencode(q, safe=":/,"), fragment=""))
+    except Exception:
+        return url.split("?")[0]
+
 _TIENDAS_URL_LIMPIA = ("miravia.es", "carrefour.es", "powerplanetonline.com", "pccomponentes.com", "phonehouse.es",
                        "mi.com", "amazon.es", "elcorteingles.es", "mediamarkt.es")
 
@@ -669,7 +681,7 @@ def _limpiar_enlace_tienda(url, fuente):
     # Resto de tiendas (Samsung Store, HONOR Store, PCBox, Joom...): se quita el afiliado de la web de origen
     # y se deja lo que identifica el producto. Fnac conserva su oref y se trata aparte.
     if "fnac." in host:
-        return u
+        return _limpiar_fnac(u)
     return _quitar_rastreo(u)
 
 
