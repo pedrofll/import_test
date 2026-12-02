@@ -18,8 +18,17 @@ function odm_ficha_descripcion($product_id) {
     return $mejor;
 }
 
+/** Repara texto guardado con la codificación rota (UTF-8 leído como latin-1). */
+function odm_ficha_arreglar($t) {
+    $t = (string) $t;
+    if (!preg_match('/[\x{00C2}\x{00C3}]/u', $t) || preg_match('/[^\x{0000}-\x{00FF}]/u', $t)) { return $t; }
+    $b = mb_convert_encoding($t, 'ISO-8859-1', 'UTF-8');
+    return ($b !== false && mb_check_encoding($b, 'UTF-8')) ? $b : $t;
+}
+
 /** Convierte la descripción (<b>Sección</b> + <strong>Campo:</strong> valor) en [[sección, [[campo, valor], ...]], ...]. */
 function odm_ficha_parsear($desc) {
+    $desc = implode("\n", array_map("odm_ficha_arreglar", preg_split("/\r?\n/", html_entity_decode((string) $desc))));
     $secciones = array();
     $actual = null;
     foreach (preg_split('/\r?\n/', (string) $desc) as $linea) {
@@ -40,39 +49,44 @@ function odm_ficha_parsear($desc) {
         }
     }
     if ($actual !== null && !empty($actual[1])) { $secciones[] = $actual; }
-    return $secciones;
+    // Sin bandas: se omiten la sección Redes y los campos 2G/3G/4G/5G/SIM de fichas antiguas.
+    $limpias = array();
+    foreach ($secciones as $s) {
+        if (strtolower($s[0]) === 'redes') { continue; }
+        $filas = array();
+        foreach ($s[1] as $fv) { if (!preg_match('/^(2G|3G|4G|5G|SIM)\\b/i', $fv[0])) { $filas[] = $fv; } }
+        if ($filas) { $limpias[] = array($s[0], $filas); }
+    }
+    return $limpias;
 }
 
 function odm_ficha_html($product_id) {
     $secciones = odm_ficha_parsear(odm_ficha_descripcion($product_id));
     if (!$secciones) { return ''; }
-    $o  = '<style>'
-        . '.omv-specs{margin-top:32px}'
-        . '.omv-specs__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}'
-        . '.omv-specs__card{border:1px solid rgba(0,0,0,.1);border-radius:12px;padding:14px 16px;background:#fff}'
-        . '.omv-specs__card h3{margin:0 0 8px;font-size:1rem}'
-        . '.omv-specs__card dl{margin:0}'
-        . '.omv-specs__card dt{font-size:.8rem;opacity:.65;margin-top:8px}'
-        . '.omv-specs__card dd{margin:0;font-size:.95rem;overflow-wrap:anywhere}'
-        . '</style>';
-    $o .= '<section class="omv-section omv-specs"><div class="omv-section__head"><h2>Características</h2></div><div class="omv-specs__grid">';
+    $o  = '<style>.omv-specs{margin-top:28px}.omv-specs h3{display:block;width:100%;font-size:1.05rem;margin:22px 0 8px}.omv-specs h3:first-child{margin-top:0}.omv-specs .omv-facts{margin:0}.omv-specs .omv-facts dd{overflow-wrap:anywhere}</style>';
+    $o .= '<div class="omv-specs">';
     foreach ($secciones as $s) {
-        $o .= '<div class="omv-specs__card"><h3>' . esc_html($s[0]) . '</h3><dl>';
+        $o .= '<h3>' . esc_html($s[0]) . '</h3><dl class="omv-facts">';
         foreach ($s[1] as $f) {
             $o .= '<dt>' . esc_html($f[0]) . '</dt><dd>' . esc_html($f[1]) . '</dd>';
         }
-        $o .= '</dl></div>';
+        $o .= '</dl>';
     }
-    return $o . '</div></section>';
+    return $o . '</div>';
 }
 
-/** Añade el bloque a la ficha que dibuja el shortcode [omv_single], antes de "Más ofertas". */
+/** Añade las características justo debajo del botón de compra (tras la nota "Al pulsar irás a la tienda") de la ficha [omv_single]. */
 add_filter('do_shortcode_tag', function ($output, $tag) {
     if ($tag !== 'omv_single' || !function_exists('wc_get_product')) { return $output; }
     $id = (int) get_queried_object_id();
     if (!$id || get_post_type($id) !== 'product') { return $output; }
     $bloque = odm_ficha_html($id);
     if ($bloque === '') { return $output; }
+    $n = strpos($output, '<p class="omv-note">');
+    if ($n !== false) {
+        $fin = strpos($output, '</p>', $n);
+        if ($fin !== false) { $fin += 4; return substr($output, 0, $fin) . $bloque . substr($output, $fin); }
+    }
     $pos = strpos($output, '<section class="omv-section">');
     if ($pos !== false) { return substr($output, 0, $pos) . $bloque . substr($output, $pos); }
     $pos = strrpos($output, '</div>');
