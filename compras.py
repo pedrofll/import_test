@@ -2,7 +2,7 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
 import afiliados
-from nombres import quitar_5g, clave_nombre
+from nombres import quitar_5g, clave_nombre, nombre_original
 import time
 import requests
 import urllib.parse
@@ -1145,6 +1145,7 @@ def sincronizar(remotos):
             "images": [{"src": p['imagen']}] if p['imagen'] else [],
             "meta_data": [
                 {"key": "importado_de", "value": ID_IMPORTACION_NORM},
+                {"key": "_odm_nombre_original", "value": nombre_original(p['nombre'])},
                 {"key": "memoria", "value": p['ram']},
                 {"key": "capacidad", "value": p['rom']},
                 {"key": "version", "value": p['ver']},

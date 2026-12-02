@@ -1,6 +1,6 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre
+from nombres import quitar_5g, clave_nombre, nombre_original
 import re
 import time
 import math
@@ -1915,6 +1915,7 @@ def sincronizar(remotos):
                 "meta_data": [
                     {"key": "importado_de", "value": ID_IMPORTACION},
                     {"key": "fecha", "value": r["fecha"]},
+                    {"key": "_odm_nombre_original", "value": nombre_original(r["nombre"])},
                     {"key": "memoria", "value": r["memoria"]},
                     {"key": "capacidad", "value": r["capacidad"]},
                     {"key": "fuente", "value": FUENTE},
