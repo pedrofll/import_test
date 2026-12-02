@@ -10,8 +10,8 @@ import math
 import hashlib
 import unicodedata
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre
-from aliexpress_precio import precio_previo_aliexpress, nombre_original
+from nombres import quitar_5g, clave_nombre, nombre_original
+from aliexpress_precio import precio_previo_aliexpress
 from bs4 import BeautifulSoup
 from datetime import datetime
 from woocommerce import API
