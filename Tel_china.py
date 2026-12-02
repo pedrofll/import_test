@@ -10,7 +10,8 @@ import math
 import hashlib
 import unicodedata
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre, nombre_original
+from nombres import quitar_5g, clave_nombre
+from aliexpress_precio import precio_previo_aliexpress, nombre_original
 from bs4 import BeautifulSoup
 from datetime import datetime
 from woocommerce import API
@@ -1053,6 +1054,19 @@ async def main():
 
         # limpiar afiliado original y reconstruir canonical si aplica
         url_importada_sin_afiliado = limpiar_url_segun_fuente(url_oferta_sin_acortar)
+
+        # Precio original = "precio más bajo de los últimos 30 días antes del descuento" de la ficha de AliExpress
+        # (solo al crear o cuando cambia el precio actual; si no se consigue, original = actual).
+        if str(fuente).strip().lower() == "aliexpress":
+            _cambia_precio = (producto_existente_match is None) or (
+                str({m["key"]: m["value"] for m in producto_existente_match.get("meta_data", [])}.get("precio_actual", "")).strip() != str(precio_actual))
+            if _cambia_precio:
+                _previo, _motivo = precio_previo_aliexpress(url_importada_sin_afiliado)
+                if _previo and _previo > precio_actual:
+                    precio_original = _previo
+                    print(f"7b) Precio original tomado de AliExpress (más bajo 30 días): {precio_original}")
+                else:
+                    print(f"7b) Precio previo de AliExpress no disponible ({_motivo or 'no es mayor que el actual'}): original = actual")
 
         # construir URL con TU afiliado (completa)
         url_sin_acortar_con_mi_afiliado = construir_url_con_mi_afiliado(fuente, url_importada_sin_afiliado)
