@@ -166,7 +166,11 @@ def http_get(url: str) -> Optional[str]:
         )
         if r.status_code != 200:
             return None
-        return r.text
+        # Smart-GSM no declara charset en la cabecera: requests asumiría latin-1 y rompería los acentos.
+        try:
+            return r.content.decode("utf-8")
+        except UnicodeDecodeError:
+            return r.content.decode("utf-8", errors="replace")
     except Exception:
         return None
 
