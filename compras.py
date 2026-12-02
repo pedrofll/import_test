@@ -52,6 +52,9 @@ else:
 
     # Mantener la URL principal tal cual, pero asegurar que siempre se añaden las subpáginas solicitadas
     URLS_PAGINAS = [url_principal]  # /telefonos es un catálogo sin tienda ni enlace: no hay ofertas que importar
+    # Hay modelos (p. ej. iPhone 18 Pro, POCO M8) que solo salen en la página de su marca, no en /ofertas
+    if url_principal.endswith("/ofertas"):
+        URLS_PAGINAS += [f"{base_ofertas}/{_m}" for _m in ("apple", "samsung", "xiaomi", "poco")]
 
 # 3) Identificador de importación (oculto)
 #    Sirve para agrupar importaciones sin que lo vea el usuario; se usa en meta "importado_de".
@@ -457,19 +460,37 @@ def detectar_version(nombre, fuente):
     return "Global Version"
 
 
-def obtener_todas_las_categorias():
-    categorias = []
+def _wc_get_paginas(endpoint, params=None, intentos=4):
+    """Todas las páginas de un listado de WooCommerce, con reintentos.
+    Devuelve None si alguna página no se pudo leer: es mejor no tocar nada que trabajar con datos a medias
+    (se crearían duplicados o se retirarían como obsoletos productos que siguen en la web)."""
+    items = []
     page = 1
     while True:
-        try:
-            res = wcapi.get("products/categories", params={"per_page": 100, "page": page}).json()
-            if not res or "message" in res or len(res) == 0:
-                break
-            categorias.extend(res)
-            page += 1
-        except:
-            break
-    return categorias
+        data = None
+        for k in range(intentos):
+            try:
+                r = wcapi.get(endpoint, params={**(params or {}), "per_page": 100, "page": page})
+                d = r.json()
+                if r.status_code == 200 and isinstance(d, list):
+                    data = d
+                    break
+                if isinstance(d, dict) and "invalid_page_number" in str(d.get("code", "")):
+                    data = []
+                    break
+            except Exception:
+                pass
+            time.sleep(5 * (k + 1))
+        if data is None:
+            print(f"   ⚠️ No se pudo leer '{endpoint}' (página {page}) tras {intentos} intentos.", flush=True)
+            return None
+        if not data:
+            return items
+        items.extend(data)
+        page += 1
+
+def obtener_todas_las_categorias():
+    return _wc_get_paginas("products/categories")
 
 def resolver_jerarquia(nombre_completo, cache_categorias):
     palabras = nombre_completo.split()
@@ -485,8 +506,11 @@ def resolver_jerarquia(nombre_completo, cache_categorias):
             break
     if not id_cat_padre:
         res = wcapi.post("products/categories", {"name": nombre_padre}).json()
-        id_cat_padre = res.get('id')
-        cache_categorias.append(res)
+        id_cat_padre = res.get('id') or (res.get('data') or {}).get('resource_id')  # 'term_exists': ya existía
+        if not id_cat_padre:
+            raise RuntimeError(f"no se pudo crear/obtener la categoría '{nombre_padre}': {str(res)[:120]}")
+        if res.get('id'):
+            cache_categorias.append(res)
 
     for cat in cache_categorias:
         if cat['name'].lower() == nombre_hijo.lower() and cat['parent'] == id_cat_padre:
@@ -496,8 +520,11 @@ def resolver_jerarquia(nombre_completo, cache_categorias):
             break
     if not id_cat_hijo:
         res = wcapi.post("products/categories", {"name": nombre_hijo, "parent": id_cat_padre}).json()
-        id_cat_hijo = res.get('id')
-        cache_categorias.append(res)
+        id_cat_hijo = res.get('id') or (res.get('data') or {}).get('resource_id')
+        if not id_cat_hijo:
+            raise RuntimeError(f"no se pudo crear/obtener la categoría '{nombre_hijo}': {str(res)[:120]}")
+        if res.get('id'):
+            cache_categorias.append(res)
     
     return id_cat_padre, id_cat_hijo, foto_final
 
@@ -605,16 +632,34 @@ def _variante(txt):
 def _fmt_precio(v):
     return str(int(v)) if float(v).is_integer() else f"{v:.2f}"
 
+_FUENTE_CANON = {"aliexpress": "AliExpress Plaza", "aliexpress plaza": "AliExpress Plaza"}
+
+def _canon_fuente(f):
+    """En las filas de la ficha la tienda es 'AliExpress'; en el listado es 'AliExpress Plaza'. Misma tienda, mismo nombre."""
+    f = re.sub(r"\s+", " ", (f or "")).strip()
+    return _FUENTE_CANON.get(f.lower(), f)
+
+def _mediana(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2.0
+
 def extraer_ofertas_ficha(html):
     """Lee el bloque 'Mejores precios y ofertas del <móvil>' de la ficha.
-    Devuelve [{fuente, p_act, p_reg, ram, rom, cup, url_imp}]. Ficha con tarjeta destacada (la más barata, con su
-    precio anterior) y una fila por tienda (con % de descuento; el precio anterior se deduce del de referencia)."""
+    Devuelve (ofertas, info). Cada oferta: {fuente, p_act, p_reg, ram, rom, cup, url_imp, pct}.
+    - Tarjeta destacada (la mejor, con cupón): trae su precio anterior (p. ej. 750 €), que sirve de referencia de esa variante.
+    - Filas por tienda: solo traen el % de descuento (algunas ni eso). El precio anterior es el de referencia de la
+      variante (el de la tarjeta o, si no hay, la mediana de lo que sale de los % de las filas). Una fila SIN % no lleva
+      precio anterior: no se inventa descuento.
+    info = {"bloque": bool, "sin_variante": filas sin RAM/almacenamiento (p. ej. móviles sin esa info)}"""
+    info = {"bloque": False, "sin_variante": 0}
     soup = BeautifulSoup(html, "lxml")
     h2 = next((h for h in soup.find_all("h2") if re.search(r"mejores precios", h.get_text(" "), re.I)), None)
     if h2 is None or h2.parent is None:
-        return []
+        return [], info
+    info["bloque"] = True
     caja = h2.parent
-    refs = {}      # (ram, rom) -> precio anterior de referencia
+    refs = {}      # (ram, rom) -> precio anterior de referencia (tarjeta destacada)
     ofertas = []
 
     for card in caja.find_all("div", recursive=False):
@@ -632,38 +677,53 @@ def extraer_ofertas_ficha(html):
         cup = btn.get_text(strip=True) if btn else ""
         if not re.fullmatch(r"[A-Za-z0-9_-]{3,20}", cup or ""):
             cup = "OFERTA PROMO"
-        fuente = m.group(1).strip()
-        if fuente.lower() == "aliexpress":
-            fuente = "AliExpress Plaza"
-        if p_reg:
+        if p_reg and p_reg > precio:
             refs[var] = p_reg
-        ofertas.append({"fuente": fuente, "p_act": precio, "p_reg": p_reg or precio, "ram": var[0], "rom": var[1],
-                        "cup": cup, "url_imp": a["href"], "pct": None})
+        ofertas.append({"fuente": _canon_fuente(m.group(1)), "p_act": precio, "p_reg": p_reg if (p_reg and p_reg >= precio) else precio,
+                        "ram": var[0], "rom": var[1], "cup": cup, "url_imp": a["href"], "pct": None, "fila": False})
 
     for li in caja.select("ul > li"):
         a = li.find("a", href=True)
-        tienda = li.find("p")
-        if a is None or tienda is None:
+        ps = li.find_all("p")
+        if a is None or not ps:
             continue
         precio = _num_eur(a.get_text(" ", strip=True))
         var = _variante(li.get_text(" ", strip=True))
-        mp = re.search(r"(\d+(?:,\d+)?)\s*%", li.get_text(" ", strip=True))
-        if not (precio and var):
+        if not precio:
             continue
+        if not var:
+            info["sin_variante"] += 1
+            continue
+        mp = re.search(r"(\d+(?:,\d+)?)\s*%", li.get_text(" ", strip=True))
         pct = float(mp.group(1).replace(",", ".")) if mp else None
-        ofertas.append({"fuente": tienda.get_text(" ", strip=True), "p_act": precio, "p_reg": None, "ram": var[0],
-                        "rom": var[1], "cup": "OFERTA PROMO", "url_imp": a["href"], "pct": pct})
+        ofertas.append({"fuente": _canon_fuente(ps[0].get_text(" ", strip=True)), "p_act": precio, "p_reg": None, "ram": var[0],
+                        "rom": var[1], "cup": "OFERTA PROMO", "url_imp": a["href"], "pct": pct, "fila": True})
+
+    # Referencia por variante: la de la tarjeta destacada o, si no hay, la mediana de lo que dicen los % de las filas
+    derivados = {}
+    for o in ofertas:
+        if o["fila"] and o["pct"] and 0 < o["pct"] < 90:
+            derivados.setdefault((o["ram"], o["rom"]), []).append(o["p_act"] / (1 - o["pct"] / 100.0))
+    for k, v in derivados.items():
+        if k not in refs:
+            refs[k] = round(_mediana(v) / 10.0) * 10.0
 
     for o in ofertas:
-        if o["p_reg"] is None:
-            ref = refs.get((o["ram"], o["rom"]))
-            if ref:
-                o["p_reg"] = ref
-            elif o["pct"] and 0 < o["pct"] < 90:
-                o["p_reg"] = round(o["p_act"] / (1 - o["pct"] / 100.0) / 10.0) * 10.0
-            else:
-                o["p_reg"] = o["p_act"]
-    return ofertas
+        if not o["fila"]:
+            continue
+        if not (o["pct"] and 0 < o["pct"] < 90):
+            o["p_reg"] = o["p_act"]          # la web de origen no da descuento: no se inventa
+            continue
+        ref = refs.get((o["ram"], o["rom"]))
+        propio = round(o["p_act"] / (1 - o["pct"] / 100.0) / 10.0) * 10.0
+        # la referencia común solo vale si cuadra con el % de esta fila (el % viene redondeado: margen de 4 puntos)
+        if ref and ref > o["p_act"] and abs((1 - o["p_act"] / ref) - o["pct"] / 100.0) <= 0.04:
+            o["p_reg"] = ref
+        else:
+            o["p_reg"] = propio
+        if o["p_reg"] < o["p_act"]:
+            o["p_reg"] = o["p_act"]
+    return ofertas, info
 
 def _enlaces_oferta(fuente, url_imp):
     """Del enlace de la ficha al enlace limpio de la tienda y al propio con mi afiliado (misma lógica que el listado).
@@ -737,10 +797,13 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
     for url_ficha, (nombre, img) in modelos.items():
         time.sleep(0.4)
         html_f = _html_ficha(url_ficha)
-        ofertas = extraer_ofertas_ficha(html_f) if html_f else []
+        ofertas, info = extraer_ofertas_ficha(html_f) if html_f else ([], {"bloque": False, "sin_variante": 0})
         if not ofertas:
-            _FICHAS_FALLIDAS.add(clave_nombre(nombre))
-            print(f"   ⚠️ {nombre}: no se pudieron leer las tiendas de la ficha ({url_ficha}). Sus productos actuales no se retiran hoy.", flush=True)
+            if info["bloque"] and info["sin_variante"]:
+                print(f"   ℹ️ {nombre}: la ficha no indica RAM/almacenamiento ({info['sin_variante']} tiendas); no se puede crear una oferta por variante.", flush=True)
+            else:
+                _FICHAS_FALLIDAS.add(clave_nombre(nombre))
+                print(f"   ⚠️ {nombre}: no se pudieron leer las tiendas de la ficha ({url_ficha}). Sus productos actuales no se retiran hoy.", flush=True)
             continue
         por_var = {}
         for o in ofertas:
@@ -1236,17 +1299,18 @@ def _tienda_clave(f):
 def sincronizar(remotos):
     print("\n--- FASE 2: Sincronizando con WooCommerce ---")
     cache_categorias = obtener_todas_las_categorias()
-    locales_wc = []
-    page = 1
-    while True:
+    locales_wc = _wc_get_paginas("products", {"status": "any"})
+    if cache_categorias is None or locales_wc is None:
+        print("❌ No se pudo leer la web (categorías o productos). No se crea, actualiza ni retira nada en esta ejecución.", flush=True)
+        return
+
+    # El precio anterior nunca puede ser menor que el actual
+    for _r in remotos:
         try:
-            res = wcapi.get("products", params={"per_page": 100, "page": page, "status": "any"}).json()
-            if not res or len(res) == 0:
-                break
-            locales_wc.extend(res)
-            page += 1
-        except:
-            break
+            if float(_r['p_reg']) < float(_r['p_act']):
+                _r['p_reg'] = _r['p_act']
+        except Exception:
+            pass
 
     propios_en_wc = []
     for p in locales_wc:
@@ -1294,6 +1358,10 @@ def sincronizar(remotos):
                 update_data["meta_data"].append({"key": "imagen_carpeta", "value": _ic})
                 update_data["meta_data"].append({"key": "foto_origen", "value": "carpeta"})
             
+            if (not _ic) and (not local.get('images')) and match_remoto.get('imagen'):
+                cambios.append("foto (faltaba)")
+                update_data["images"] = [{"src": match_remoto['imagen']}]
+
             try:
                 if float(match_remoto['p_act']) != float(meta.get('precio_actual', 0)):
                     cambios.append(f"precio_actual ({meta.get('precio_actual')} -> {match_remoto['p_act']})")
@@ -1327,6 +1395,15 @@ def sincronizar(remotos):
             if _enl:
                 update_data["meta_data"].append({"key": "url_oferta", "value": match_remoto['url_oferta']})
                 update_data["meta_data"].append({"key": "url_oferta_sin_acortar", "value": match_remoto['url_exp']})
+
+            _cup = str(match_remoto.get('cup') or "")
+            if _cup and _cup != meta.get('codigo_de_descuento', ''):
+                cambios.append(f"codigo_de_descuento ({meta.get('codigo_de_descuento')} -> {_cup})")
+                update_data["meta_data"].append({"key": "codigo_de_descuento", "value": _cup})
+            _env = str(match_remoto.get('enviado_desde') or "")
+            if _env and _env != meta.get('enviado_desde', ''):
+                cambios.append(f"enviado_desde ({meta.get('enviado_desde')} -> {_env})")
+                update_data["meta_data"].append({"key": "enviado_desde", "value": _env})
 
             if match_remoto['enviado_desde_tg'] != meta.get('enviado_desde_tg'):
                 cambios.append(f"enviado_desde_tg ({meta.get('enviado_desde_tg')} -> {match_remoto['enviado_desde_tg']})")
@@ -1369,7 +1446,11 @@ def sincronizar(remotos):
             print(f"    ⏭️ {p['nombre']} {p['ram']}/{p['rom']} en {p['fuente']} ya existe en la web ({_org_o}, ID: {_id_o}). No se duplica.", flush=True)
             summary_ignorados.append({"nombre": p['nombre'], "id": _id_o})
             continue
-        id_cat_padre, id_cat_hijo, _ = resolver_jerarquia(p['nombre'], cache_categorias)
+        try:
+            id_cat_padre, id_cat_hijo, _ = resolver_jerarquia(p['nombre'], cache_categorias)
+        except Exception as e:
+            print(f"   ⚠️ {p['nombre']} ({p['fuente']}): {e}. Se intentará en la próxima ejecución.", flush=True)
+            continue
         data = {
             "name": p['nombre'], "type": "simple", "status": "publish", "regular_price": str(p['p_reg']), "sale_price": str(p['p_act']),
             "categories": [{"id": id_cat_padre}, {"id": id_cat_hijo}] if id_cat_hijo else [{"id": id_cat_padre}],
@@ -1419,9 +1500,16 @@ def sincronizar(remotos):
                     print(f"✅ CREADO -> {p['nombre']} (ID: {new_id})")
                     creado = True
                 else:
-                    print(f"⚠️ Error {res.status_code} al crear {p['nombre']}. Reintentando...", flush=True)
+                    print(f"⚠️ Error {res.status_code} al crear {p['nombre']} ({p['fuente']}): {res.text[:160]}", flush=True)
+                    if 400 <= res.status_code < 500 and res.status_code != 429:
+                        # Error de datos (p. ej. foto que no se descarga): reintentar una hora no lo arregla
+                        if intentos >= 3:
+                            print(f"   ⏭️ Se deja para la próxima ejecución: {p['nombre']} ({p['fuente']}).", flush=True)
+                            break
+                        time.sleep(5)
+                        continue
             except Exception as e:
-                print(f"❌ Excepción durante la creación. Reintentando...", flush=True)
+                print(f"❌ Excepción durante la creación ({type(e).__name__}). Reintentando...", flush=True)
             
             time.sleep(2 if creado else 60)
 
