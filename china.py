@@ -388,6 +388,15 @@ def limpiar_precio(texto):
     except:
         return 0.0
 
+def _es_xiaomi_store(url):
+    """True si la URL es de la tienda oficial de Xiaomi (mi.com / xiaomi.com), no de AliExpress."""
+    try:
+        h = urlparse(url or "").netloc.lower()
+    except Exception:
+        return False
+    return h == "mi.com" or h.endswith(".mi.com") or h == "xiaomi.com" or h.endswith(".xiaomi.com")
+
+
 def limpiar_url_sin_afiliado(url, fuente):
     url_dest = url
     url_lower = url.lower()
@@ -718,7 +727,7 @@ def obtener_productos_remotos():
                     url_importada_sin_afiliado = afiliados.amazon_es(url_oferta_sin_acortar, url_final) or url_oferta_sin_acortar.split('#')[0].split('?')[0]
                 elif fuente_real.strip().lower() in ["phone house", "phonehouse"]:
                     url_importada_sin_afiliado = url_oferta_sin_acortar.split('#')[0].split('?')[0]
-                elif fuente_real == "Gshopper":
+                elif fuente_real == "Gshopper" or _es_xiaomi_store(url_oferta_sin_acortar):
                     url_importada_sin_afiliado = url_oferta_sin_acortar.split('#')[0].split('?')[0]
                 else:
                     url_importada_sin_afiliado = limpiar_url_sin_afiliado(url_oferta_sin_acortar, fuente_real)
@@ -729,6 +738,8 @@ def obtener_productos_remotos():
                     url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_AMAZON)
                 elif fuente_real.strip().lower() in ["phone house", "phonehouse"]:
                     url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_PHONE_HOUSE)
+                elif _es_xiaomi_store(url_importada_sin_afiliado):
+                    url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_XIAOMI_STORE)
                 elif fuente_real in ["Aliexpress", "AliExpress Plaza", "Mi Store"] or "aliexpress" in url_importada_sin_afiliado.lower():
                     _m_ali = re.search(r"/item/(\d{10,})", url_importada_sin_afiliado)
                     if _m_ali:
