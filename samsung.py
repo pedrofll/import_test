@@ -1,5 +1,6 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
+from nombres import quitar_5g, clave_nombre
 import re
 import time
 import math
@@ -859,7 +860,7 @@ def should_skip_by_name(nombre: str) -> bool:
 
 
 def source_key(nombre: str, memoria: str, capacidad: str, fuente: str = FUENTE) -> str:
-    return f"{normalize_spaces(nombre).lower()}|{str(memoria).upper()}|{str(capacidad).upper()}|{fuente.lower()}"
+    return f"{clave_nombre(nombre)}|{str(memoria).upper()}|{str(capacidad).upper()}|{fuente.lower()}"
 
 
 # --------------------------
@@ -1490,7 +1491,7 @@ def extract_products_from_main_listing(listing_url: str):
             )
 
             remote = {
-                "nombre": nombre,
+                "nombre": quitar_5g(nombre),
                 "memoria": memoria,
                 "capacidad": capacidad,
                 "precio_actual": precio_actual,
@@ -1530,7 +1531,7 @@ def extract_products_from_main_listing(listing_url: str):
 
                 candidates = []
                 for key, remote in remote_by_key.items():
-                    if remote["url_imp"] == detail_url and remote["nombre"].lower() == nombre.lower():
+                    if remote["url_imp"] == detail_url and clave_nombre(remote["nombre"]) == clave_nombre(nombre):
                         candidates.append(remote)
 
                 buy_model_code = urllib.parse.parse_qs(urllib.parse.urlsplit(buy_url).query).get("modelCode", [""])[0]
@@ -1760,7 +1761,9 @@ def build_local_key(local):
     meta = local.get("meta", {})
     hidden = str(meta.get("_odm_source_key", "")).strip()
     if hidden:
-        return hidden
+        # La clave guardada lleva el nombre (antes con "5G"): se normaliza igual que la remota.
+        _n, _sep, _resto = hidden.partition("|")
+        return clave_nombre(_n) + _sep + _resto
     return source_key(
         local.get("nombre", ""),
         meta.get("memoria", ""),
@@ -1851,6 +1854,10 @@ def sincronizar(remotos):
                 meta = match["meta"]
                 cambios = []
                 payload = {"meta_data": []}
+
+                if str(match.get("nombre", "")) != r["nombre"]:
+                    cambios.append(f"nombre: {match.get('nombre', '')} -> {r['nombre']}")
+                    payload["name"] = r["nombre"]
 
                 price_cur_old = _num_meta(meta, "precio_actual")
                 price_org_old = _num_meta(meta, "precio_original")

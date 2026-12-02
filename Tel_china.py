@@ -10,6 +10,7 @@ import math
 import hashlib
 import unicodedata
 from imagenes_carpeta import url_imagen_carpeta
+from nombres import quitar_5g, clave_nombre
 from bs4 import BeautifulSoup
 from datetime import datetime
 from woocommerce import API
@@ -278,7 +279,7 @@ def obtener_o_crear_categoria_con_imagen(nombre_cat, parent_id=0):
     try:
         search = wcapi.get("products/categories", params={"search": nombre_cat, "per_page": 100}).json()
         for cat in search:
-            if cat["name"].lower().strip() == nombre_cat.lower().strip() and cat["parent"] == parent_id:
+            if clave_nombre(cat["name"]) == clave_nombre(nombre_cat) and cat["parent"] == parent_id:
                 img_url = cat.get("image", {}).get("src", "") if cat.get("image") else ""
                 return cat["id"], img_url
         data = {"name": nombre_cat, "parent": parent_id}
@@ -964,6 +965,7 @@ async def main():
         nombre = limpiar_prefijo_nombre(nombre)
         nombre = _normalizar_espacios_nombre(nombre)
         nombre = re.sub(r"\s+[iI]$", "", nombre).strip()
+        nombre = quitar_5g(nombre)
 
         precio_original = calcular_precio_original(precio_actual)
 
@@ -990,8 +992,8 @@ async def main():
         comparaciones_woo = []
 
         for prod_existente in check_exists:
-            nombre_existente_normalizado = limpiar_prefijo_nombre(prod_existente["name"]).strip().lower()
-            nombre_nuevo_normalizado = limpiar_prefijo_nombre(nombre).strip().lower()
+            nombre_existente_normalizado = clave_nombre(limpiar_prefijo_nombre(prod_existente["name"]))
+            nombre_nuevo_normalizado = clave_nombre(limpiar_prefijo_nombre(nombre))
             metas_existentes = {m["key"]: m["value"] for m in prod_existente.get("meta_data", [])}
 
             cmp_nombre = nombre_existente_normalizado == nombre_nuevo_normalizado
@@ -1038,7 +1040,7 @@ async def main():
                 _m = {m["key"]: m["value"] for m in prod_existente.get("meta_data", [])}
                 if (
                     str(_m.get("importado_de", "")).strip() == "https://chinabay.es"
-                    and limpiar_prefijo_nombre(prod_existente["name"]).strip().lower() == limpiar_prefijo_nombre(nombre).strip().lower()
+                    and clave_nombre(limpiar_prefijo_nombre(prod_existente["name"])) == clave_nombre(limpiar_prefijo_nombre(nombre))
                     and str(_m.get("memoria", "")).strip() == str(memoria).strip()
                     and str(_m.get("capacidad", "")).strip() == str(capacidad).strip()
                 ):
@@ -1250,6 +1252,13 @@ async def main():
                         continue
                     except Exception as e:
                         print(f"⚠️ No se pudo actualizar la foto de {nombre} (ID: {exist_id}): {e}")
+                if str(producto_existente_match.get("name", "")).strip() != nombre:
+                    try:
+                        wcapi.put(f"products/{exist_id}", {"name": nombre})
+                        print(f"✏️ RENOMBRADO: {producto_existente_match.get('name', '')} -> {nombre}")
+                        summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["nombre sin 5G"]})
+                    except Exception as e:
+                        print(f"⚠️ No se pudo renombrar ID {exist_id}: {e}")
                 print(f"⏭️ El producto '{nombre}' ya existe. Sin cambios.")
                 summary_ignorados.append({"nombre": producto_existente_match["name"], "id": exist_id})
                 continue

@@ -3,6 +3,7 @@ from bs4 import BeautifulSoup
 from woocommerce import API
 import os
 from imagenes_carpeta import url_imagen_carpeta
+from nombres import quitar_5g, clave_nombre
 import afiliados
 import time
 import re
@@ -528,16 +529,16 @@ def cargar_todas_las_categorias():
     print(f"   -> {len(cache_categorias)} categorías en memoria.", flush=True)
 
 def buscar_categoria_local(nombre, parent_id=0):
-    nombre_busqueda = normalize_text(nombre).lower()
+    nombre_busqueda = clave_nombre(normalize_text(nombre))
     for cat in cache_categorias:
-        if cat['name'].lower() == nombre_busqueda and cat['parent'] == parent_id:
+        if clave_nombre(cat['name']) == nombre_busqueda and cat['parent'] == parent_id:
             return cat
     return None
 
 def gestionar_jerarquia_e_imagen(marca, nombre_completo_movil, url_imagen_scrap):
     global cache_categorias
     marca_bonita = normalize_text(marca)
-    nombre_movil_bonito = normalize_text(nombre_completo_movil)
+    nombre_movil_bonito = quitar_5g(normalize_text(nombre_completo_movil))
 
     # 1. Gestionar Padre (Nunca se borra)
     cat_padre = buscar_categoria_local(marca, parent_id=0)
@@ -772,7 +773,7 @@ def obtener_productos_remotos():
                 print("-" * 60, flush=True)
 
                 item_data = {
-                    "name": nombre_movil_final,
+                    "name": quitar_5g(nombre_movil_final),
                     "marca": marca_final,
                     "price": precio_actual,
                     "regular_price": precio_regular,
@@ -869,7 +870,7 @@ def sincronizar_productos(remotos):
                         telegram_existentes.append({
                             "origen": _imp_t,
                             "id": p['id'],
-                            "name": normalize_text(str(p['name'])).strip().lower(),
+                            "name": clave_nombre(normalize_text(str(p['name']))),
                             "memoria": normalize_memoria(meta_t.get('memoria', '')),
                             "capacidad": normalize_memoria(meta_t.get('capacidad', '')),
                             "tiene_foto": bool(p.get('images')),
@@ -890,7 +891,7 @@ def sincronizar_productos(remotos):
 
     if not skip_inventory:
         for local in locales:
-            nombre_local = normalize_text(local['name']).strip().lower()
+            nombre_local = clave_nombre(normalize_text(local['name']))
             fuente_local = normalize_text(local['fuente']).strip().lower()
             memoria_local = normalize_memoria(local['memoria'])
             capacidad_local = normalize_memoria(local['capacidad'])
@@ -898,7 +899,7 @@ def sincronizar_productos(remotos):
             match = None
             for cand in remotos:
                 if (
-                    normalize_text(cand['name']).strip().lower() == nombre_local and
+                    clave_nombre(normalize_text(cand['name'])) == nombre_local and
                     normalize_text(cand['source']).strip().lower() == fuente_local and
                     normalize_memoria(cand['memoria']) == memoria_local and
                     normalize_memoria(cand['capacidad']) == capacidad_local and
@@ -915,6 +916,9 @@ def sincronizar_productos(remotos):
                     cambios_log.append(f"precio_actual ({formatear_precio_str(local['price'])} -> {formatear_precio_str(match['price'])})")
                 if abs(match['regular_price'] - local['regular_price']) > 0.01:
                     cambios_log.append(f"precio_original ({formatear_precio_str(local['regular_price'])} -> {formatear_precio_str(match['regular_price'])})")
+                _renombrar = str(local['name']).strip() != str(match['name']).strip()
+                if _renombrar:
+                    cambios_log.append(f"nombre ({local['name']} -> {match['name']})")
 
                 _meta_nueva = {
                     "version": match.get('version', ''),
@@ -945,14 +949,17 @@ def sincronizar_productos(remotos):
                     sale_price_fmt = formatear_precio_str(match['price'])
                     regular_price_fmt = formatear_precio_str(match['regular_price'])
 
-                    wcapi.put(f"products/{local['id']}", {
+                    _payload_up = {
                         "sale_price": sale_price_fmt,
                         "regular_price": regular_price_fmt,
                         "meta_data": [
                             {"key": "precio_actual", "value": sale_price_fmt},
                             {"key": "precio_original", "value": regular_price_fmt}
                         ]
-                    })
+                    }
+                    if _renombrar:
+                        _payload_up["name"] = match['name']
+                    wcapi.put(f"products/{local['id']}", _payload_up)
                     summary_actualizados.append({
                         "nombre": local['name'],
                         "id": local['id'],
@@ -983,7 +990,7 @@ def sincronizar_productos(remotos):
         for remoto in remotos:
             if not remoto['_procesado']:
                 _dup = next((t for t in telegram_existentes
-                             if t['name'] == normalize_text(remoto['name']).strip().lower()
+                             if t['name'] == clave_nombre(normalize_text(remoto['name']))
                              and t['memoria'] == normalize_memoria(remoto['memoria'])
                              and t['capacidad'] == normalize_memoria(remoto['capacidad'])), None)
                 if _dup:
