@@ -230,6 +230,9 @@ def extract_ficha_tecnica(html_text: str) -> Dict[str, str]:
     return specs
 
 
+SECCIONES_EXCLUIDAS = {"redes"}  # bandas 2G/3G/4G/5G y SIM: no se muestran
+
+
 def _texto_valor(td) -> str:
     """Texto de la celda de valor sin los desplegables/explicaciones (details) ni flechas de comparación."""
     import copy
@@ -257,13 +260,27 @@ def extract_ficha_secciones(html_text: str) -> List[Tuple[str, List[Tuple[str, s
             break
 
     secciones: List[Tuple[str, List[Tuple[str, str]]]] = []
-    if h2 is not None and h2.parent is not None:
-        for bloque in h2.parent.find_all("div", recursive=False):
-            tabla = bloque.find("table")
-            if tabla is None:
+    if h2 is not None:
+        vistos = set()
+        for el in h2.find_all_next(["table", "h2"]):
+            if el.name == "h2":
+                break  # fin del bloque de características técnicas
+            tabla = el
+            bloque = tabla.find_parent("div")
+            if bloque is None or id(bloque) in vistos:
                 continue
-            etiqueta = bloque.find("div")
-            nombre = re.sub(r"\s+", " ", etiqueta.get_text(" ", strip=True)).strip() if etiqueta is not None else ""
+            vistos.add(id(bloque))
+            nombre = ""
+            for d in bloque.find_all("div", recursive=False):
+                if d.find("table") is None:
+                    nombre = re.sub(r"\s+", " ", d.get_text(" ", strip=True)).strip()
+                    break
+            if not nombre:
+                et = bloque.find("div")
+                if et is not None and et.find("table") is None:
+                    nombre = re.sub(r"\s+", " ", et.get_text(" ", strip=True)).strip()
+            if nombre.lower() in SECCIONES_EXCLUIDAS:
+                continue
             filas: List[Tuple[str, str]] = []
             for tr in tabla.find_all("tr"):
                 tds = tr.find_all("td")
@@ -284,9 +301,33 @@ def extract_ficha_secciones(html_text: str) -> List[Tuple[str, List[Tuple[str, s
     if not secciones:
         # Respaldo: diseño antiguo (una sola tabla)
         plano = extract_ficha_tecnica(html_text)
+        plano = {k: v for k, v in plano.items() if not re.match(r"^(2G|3G|4G|5G|SIM)\b", k.strip(), re.I)}
         if plano:
             secciones = [("Ficha técnica", list(plano.items()))]
+        print(f"   ⚠️ Parser por secciones sin resultados (html={len(html_text)} bytes, tablas={len(soup.find_all('table'))})")
+
+    resumen = extract_resumen(soup)
+    if resumen:
+        secciones.insert(0, ("Características principales", resumen))
     return secciones
+
+
+def extract_resumen(soup) -> List[Tuple[str, str]]:
+    """Bloque 'Características principales' de la cabecera de Smart-GSM (<dl id="ficha">):
+    pantalla, procesador, RAM/almacenamiento, cámara, batería, expansión, sistema y grosor."""
+    dl = soup.find("dl", id="ficha")
+    filas: List[Tuple[str, str]] = []
+    if dl is None:
+        return filas
+    for d in dl.find_all("div", recursive=False):
+        dt, dd = d.find("dt"), d.find("dd")
+        if dt is None or dd is None:
+            continue
+        label = (dt.get("title") or dt.get_text(" ", strip=True) or "").strip()
+        value = re.sub(r"\s+", " ", dd.get_text(" ", strip=True)).strip()
+        if label and value:
+            filas.append((label, value))
+    return filas
 
 
 def build_specs_html_secciones(secciones: List[Tuple[str, List[Tuple[str, str]]]]) -> str:
@@ -639,7 +680,7 @@ def main() -> int:
 
         current_desc = (term.get("description") or "").strip()
         # Las descripciones del formato antiguo (solo la primera tabla, sin secciones <b>) se rehacen solas.
-        formato_nuevo = "<b>" in current_desc
+        formato_nuevo = current_desc.count("<b>") >= 3 and "<b>Redes</b>" not in current_desc
         if current_desc and formato_nuevo and not OVERWRITE:
             # ya hay descripción completa, no sobreescribimos
             continue
