@@ -1175,8 +1175,7 @@ async def main():
 
             if str(metas_existentes.get("precio_actual", "")).strip() != str(precio_actual):
                 cambios.append(f"precio_actual: {metas_existentes.get('precio_actual', '')} -> {precio_actual}")
-            if str(metas_existentes.get("precio_original", "")).strip() != str(precio_original):
-                cambios.append(f"precio_original: {metas_existentes.get('precio_original', '')} -> {precio_original}")
+            # El precio original no se compara: solo el precio actual decide si hay que actualizar.
 
             if cambios:
                 payload_update = {
