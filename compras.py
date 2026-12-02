@@ -10,6 +10,7 @@ import json
 import re
 import base64
 from datetime import datetime
+from html import unescape as _unescape
 from bs4 import BeautifulSoup
 from woocommerce import API
 
@@ -582,6 +583,19 @@ def _normalizar_nombre(raw):
         n = n[len("Xiaomi "):]
     return quitar_5g(n)
 
+# Parámetros de seguimiento/afiliado de la web de origen (awin, utm...). Los que identifican el producto
+# (p. ej. modelCode en Samsung o skucode en HONOR) no coinciden con ninguno y se conservan.
+_PARAMS_RASTREO = re.compile(
+    r"^(utm_.*|aw.*|cid|wi|clickref\d*|sv_.*|sv\d+|gad_.*|gclid|fbclid|irclickid|ran(mid|eaid|siteid)|affid|aff_.*|mc_.*|cmp)$", re.I)
+
+def _quitar_rastreo(url):
+    try:
+        pu = urllib.parse.urlparse(url)
+        q = [(k, v) for k, v in urllib.parse.parse_qsl(pu.query, keep_blank_values=True) if not _PARAMS_RASTREO.match(k)]
+        return urllib.parse.urlunparse(pu._replace(query=urllib.parse.urlencode(q, safe=":/,"), fragment=""))
+    except Exception:
+        return url
+
 _TIENDAS_URL_LIMPIA = ("miravia.es", "carrefour.es", "powerplanetonline.com", "pccomponentes.com", "phonehouse.es",
                        "mi.com", "amazon.es", "elcorteingles.es", "mediamarkt.es")
 
@@ -601,7 +615,12 @@ def _limpiar_enlace_tienda(url, fuente):
             return ""  # listado genérico, no es la ficha del móvil
         if "miravia.es" in host and not re.match(r"https?://(www\.)?miravia\.es/p/", u):
             return ""  # portada o redirección genérica, no es la ficha del móvil
-    return u
+        return u
+    # Resto de tiendas (Samsung Store, HONOR Store, PCBox, Joom...): se quita el afiliado de la web de origen
+    # y se deja lo que identifica el producto. Fnac conserva su oref y se trata aparte.
+    if "fnac." in host:
+        return u
+    return _quitar_rastreo(u)
 
 
 # ---------------------------------------------------------------------------
@@ -609,6 +628,7 @@ def _limpiar_enlace_tienda(url, fuente):
 #  El listado /ofertas solo trae 1-2 tiendas por modelo; la ficha trae todas, cada una con su enlace.
 # ---------------------------------------------------------------------------
 MAX_OFERTAS_POR_VARIANTE = 5
+OBSOLETO_TRAS_AUSENCIAS = 2   # ejecuciones seguidas sin aparecer antes de retirar una oferta (1 = retirar a la primera)
 _FICHAS_FALLIDAS = set()   # modelos cuya ficha no se pudo leer hoy: no se retiran sus productos como obsoletos
 _RE_EXCLUIDO_FICHA = re.compile(r"\bdreame\b", re.I)
 _FUENTES_ES_6 = ["MediaMarkt", "AliExpress Plaza", "PcComponentes", "Fnac", "Amazon", "Phone House"]
@@ -818,7 +838,13 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
                 fuente = o["fuente"]
                 clave = f"{nombre}|{ram}|{rom}|{fuente}".lower()
                 if clave in usadas:
-                    continue
+                    try:
+                        mas_barata = o["p_act"] < float(productos_por_clave[clave]["p_act"]) - 0.5
+                    except (TypeError, ValueError, KeyError):
+                        mas_barata = False
+                    if not mas_barata:
+                        continue
+                    huecos += 1      # sustituye a una oferta que ya ocupaba hueco: no consume otro
                 if o["p_reg"] and o["p_act"] < 0.35 * o["p_reg"]:
                     print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({o['p_act']} frente a {o['p_reg']}). No se importa.", flush=True)
                     continue
@@ -917,6 +943,7 @@ def obtener_datos_remotos():
 
             motivos = {}
             n_antes = len(productos_por_clave)
+            validos = 0
             for item in items:
                 try:
                     link_el = item.select_one("a.text-white")
@@ -1099,6 +1126,7 @@ def obtener_datos_remotos():
                     # -----------------------------------
 
                     clave = f"{nombre}|{ram}|{rom}|{fuente}".lower()
+                    validos += 1
                     if clave not in productos_por_clave:
                         productos_por_clave[clave] = {
                             "nombre": nombre,
@@ -1122,12 +1150,26 @@ def obtener_datos_remotos():
                     else:
                         # Si ya existía, agregamos origen adicional para trazabilidad.
                         productos_por_clave[clave].setdefault("paginas_origen", set()).add(label)
+                        # Misma tienda y variante con dos precios (p. ej. con y sin cupón): se queda la más barata.
+                        # Si ganase la primera que sale, el orden de la página cambia de un día a otro y el precio oscilaría.
+                        try:
+                            if float(p_act) < float(productos_por_clave[clave]["p_act"]) - 0.5:
+                                _orig = productos_por_clave[clave]["paginas_origen"]
+                                productos_por_clave[clave] = {
+                                    "nombre": nombre, "p_act": p_act, "p_reg": p_reg, "ram": ram, "rom": rom, "ver": ver, "fuente": fuente,
+                                    "cup": cup, "url_exp": url_exp, "url_imp": url_imp, "url_importada_sin_afiliado": url_importada_sin_afiliado,
+                                    "url_sin_acortar_con_mi_afiliado": url_sin_acortar_con_mi_afiliado, "url_oferta": url_oferta,
+                                    "imagen": img_src, "enviado_desde": enviado_desde, "enviado_desde_tg": enviado_desde_tg,
+                                    "paginas_origen": _orig,
+                                }
+                        except (TypeError, ValueError):
+                            pass
 
                 except Exception as e:
                     k = f"error {type(e).__name__}: {str(e)[:70]}"
                     motivos[k] = motivos.get(k, 0) + 1
                     continue
-            if items and len(productos_por_clave) == n_antes:
+            if items and validos == 0:
                 print(f"⚠️ {len(items)} elementos 'ul.grid li' pero 0 productos válidos. Motivos: {motivos}")
                 print(f"   Primer elemento (HTML): {str(items[0])[:700]}")
                 if not items_json:
@@ -1348,9 +1390,15 @@ def sincronizar(remotos):
         if match_remoto:
             cambios = []
             update_data = {"meta_data": []}
-            if str(local.get('name', '')) != match_remoto['nombre']:
+            if _unescape(str(local.get('name', ''))) != match_remoto['nombre']:
                 cambios.append(f"nombre ({local.get('name')} -> {match_remoto['nombre']})")
                 update_data["name"] = match_remoto['nombre']
+                try:
+                    _cp, _ch, _ = resolver_jerarquia(match_remoto['nombre'], cache_categorias)
+                    update_data["categories"] = [{"id": _cp}, {"id": _ch}]
+                    cambios.append("categoría")
+                except Exception as e:
+                    print(f"   ⚠️ {match_remoto['nombre']}: no se pudo cambiar de categoría ({e}).", flush=True)
             _ic = match_remoto.get('imagen_carpeta')
             if _ic and meta.get('imagen_carpeta', '') != _ic:
                 cambios.append("foto (carpeta)")
@@ -1405,6 +1453,10 @@ def sincronizar(remotos):
                 cambios.append(f"enviado_desde ({meta.get('enviado_desde')} -> {_env})")
                 update_data["meta_data"].append({"key": "enviado_desde", "value": _env})
 
+            if str(meta.get('ausente_runs', '0') or '0') not in ('0', ''):
+                cambios.append("vuelve a aparecer")
+                update_data["meta_data"].append({"key": "ausente_runs", "value": "0"})
+
             if match_remoto['enviado_desde_tg'] != meta.get('enviado_desde_tg'):
                 cambios.append(f"enviado_desde_tg ({meta.get('enviado_desde_tg')} -> {match_remoto['enviado_desde_tg']})")
                 update_data["meta_data"].append({"key": "enviado_desde_tg", "value": match_remoto['enviado_desde_tg']})
@@ -1433,6 +1485,18 @@ def sincronizar(remotos):
         else:
             for local in _obsoletos_pend:
                 try:
+                    _m = {m.get('key'): str(m.get('value')) for m in local.get('meta_data', []) if isinstance(m, dict)}
+                    try:
+                        _aus = int(_m.get('ausente_runs') or 0) + 1
+                    except ValueError:
+                        _aus = 1
+                    if _aus < OBSOLETO_TRAS_AUSENCIAS:
+                        # La ficha solo enseña las 5 tiendas más baratas: una oferta puede salir y volver al día siguiente.
+                        # Esperar evita borrar y recrear (otro ID, otro enlace) y volver a anunciarla en Telegram/Facebook.
+                        wcapi.put(f"products/{local['id']}", {"meta_data": [{"key": "ausente_runs", "value": str(_aus)}]})
+                        print(f"⏳ Hoy no aparece ({_aus}/{OBSOLETO_TRAS_AUSENCIAS}); se retirará si mañana tampoco -> {local['name']} (ID: {local['id']})")
+                        summary_ignorados.append({"nombre": local['name'], "id": local['id']})
+                        continue
                     wcapi.delete(f"products/{local['id']}", params={"force": False})  # a la papelera (recuperable)
                     summary_eliminados.append({"nombre": local['name'], "id": local['id']})
                     print(f"🗑️ RETIRADO (obsoleto, a la papelera) -> {local['name']} (ID: {local['id']})")
