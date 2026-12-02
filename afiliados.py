@@ -89,7 +89,7 @@ def con_mi_afiliado(url, clave=None):
     """Devuelve la URL limpia + mi afiliado (si hay secreto para esa tienda)."""
     clave = clave or tienda_de_url(url)
     base = enlace_limpio(url, clave)
-    if not clave or clave == "phonehouse":   # Phone House ya no tiene afiliación: enlace limpio
+    if not clave or clave in ("phonehouse", "pccomponentes"):   # sin afiliación en Phone House ni PcComponentes: enlace limpio
         return base
     aff = (os.environ.get(TIENDAS[clave][1], "") or "").strip()
     if not aff:
