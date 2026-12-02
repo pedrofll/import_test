@@ -646,10 +646,10 @@ def _quitar_rastreo(url):
     except Exception:
         return url
 
-_RE_RASTREO_FNAC = re.compile(r"^(sv_.*|aw.*|origin|sn|utm_.*|clickref\d*)$", re.I)
+_RE_RASTREO_FNAC = re.compile(r"^(oref|sv_.*|aw.*|origin|sn|utm_.*|clickref\d*)$", re.I)
 
 def _limpiar_fnac(url):
-    """Fnac: quita el seguimiento de comprasmart (sv_campaign_id, awc, origin...) y conserva solo el oref del producto.
+    """Fnac: quita el seguimiento de comprasmart (oref, sv_campaign_id, awc, origin...): el producto ya lo identifica la ruta.
     Si no, al añadir mi afiliado quedaría sv_campaign_id duplicado y la comisión podría ir a comprasmart."""
     try:
         pu = urllib.parse.urlparse(url)
@@ -679,7 +679,7 @@ def _limpiar_enlace_tienda(url, fuente):
             return ""  # portada o redirección genérica, no es la ficha del móvil
         return u
     # Resto de tiendas (Samsung Store, HONOR Store, PCBox, Joom...): se quita el afiliado de la web de origen
-    # y se deja lo que identifica el producto. Fnac conserva su oref y se trata aparte.
+    # y se deja lo que identifica el producto. Fnac se trata aparte (_limpiar_fnac).
     if "fnac." in host:
         return _limpiar_fnac(u)
     return _quitar_rastreo(u)
@@ -1098,13 +1098,7 @@ def obtener_datos_remotos():
                             url_exp.split(".html")[0] + ".html" if ".html" in url_exp else url_exp.split("?")[0]
                         )
                     elif fuente == "Fnac":
-                        # Mantener ?oref=...& y eliminar desde sv_ en adelante (incluyendo sv_)
-                        if "&sv_" in (url_exp or ""):
-                            url_importada_sin_afiliado = url_exp.split("&sv_")[0] + "&"
-                        elif "?sv_" in (url_exp or ""):
-                            url_importada_sin_afiliado = url_exp.split("?sv_")[0]
-                        else:
-                            url_importada_sin_afiliado = url_exp.split("?")[0]
+                        url_importada_sin_afiliado = _limpiar_fnac(url_exp)
                     elif fuente in ["PcComponentes", "Amazon", "Phone House"]:
                         url_importada_sin_afiliado = url_exp.split("?")[0]
                     elif fuente_norm == "xiaomi store":
@@ -1322,13 +1316,7 @@ def obtener_datos_remotos():
                             url_exp.split(".html")[0] + ".html" if ".html" in url_exp else url_exp.split("?")[0]
                         )
                     elif fuente == "Fnac":
-                        # Mantener ?oref=...& y eliminar desde sv_ en adelante (incluyendo sv_)
-                        if "&sv_" in (url_exp or ""):
-                            url_importada_sin_afiliado = url_exp.split("&sv_")[0] + "&"
-                        elif "?sv_" in (url_exp or ""):
-                            url_importada_sin_afiliado = url_exp.split("?sv_")[0]
-                        else:
-                            url_importada_sin_afiliado = url_exp.split("?")[0]
+                        url_importada_sin_afiliado = _limpiar_fnac(url_exp)
                     elif fuente in ["PcComponentes", "Amazon", "Phone House", "El Corte Inglés", "Joom"]:
                         url_importada_sin_afiliado = url_exp.split("?")[0]
                     # Seguridad extra: Joom siempre sin query
