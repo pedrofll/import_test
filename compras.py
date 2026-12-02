@@ -2,7 +2,7 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
 import afiliados
-from nombres import quitar_5g, clave_nombre, nombre_original
+from nombres import quitar_5g, clave_nombre, nombre_original, es_excluido
 import time
 import requests
 import urllib.parse
@@ -647,6 +647,8 @@ def obtener_datos_remotos():
 
                     if any(k in nombre.upper() for k in ["TAB", "IPAD", "PAD"]):
                         continue
+                    if es_excluido(nombre):
+                        continue
 
                     img = item.select_one("img")
                     img_src = img["src"] if img else ""
@@ -855,6 +857,8 @@ def obtener_datos_remotos():
                     nombre = _normalizar_nombre(raw_nombre)
 
                     if any(k in nombre.upper() for k in ["TAB", "IPAD", "PAD"]):
+                        continue
+                    if es_excluido(nombre):
                         continue
 
                     img_src = (data.get("img_src") or "").strip()

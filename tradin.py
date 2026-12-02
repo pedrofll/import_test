@@ -1,6 +1,6 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre, nombre_original
+from nombres import quitar_5g, clave_nombre, nombre_original, es_excluido
 import time
 import re
 import requests
@@ -369,6 +369,8 @@ def obtener_datos_remotos():
                 nombre = quitar_5g(titulo_completo.split(" - ")[0].strip())
 
                 if any(k in nombre.upper() for k in ["TAB", "IPAD", "PAD"]):
+                    continue
+                if es_excluido(nombre):
                     continue
 
                 specs = titulo_completo.split(" - ")[1].strip()

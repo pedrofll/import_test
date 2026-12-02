@@ -1,6 +1,6 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
-from nombres import quitar_5g, clave_nombre, nombre_original
+from nombres import quitar_5g, clave_nombre, nombre_original, es_excluido
 import time
 import re
 import math
@@ -637,6 +637,8 @@ def obtener_productos_desde_dom(url: str, objetivo: int = 72, source_label: str 
             # specs desde título
             nombre, cap, ram = extraer_nombre_memoria_capacidad(titulo)
             nombre = quitar_5g(titlecase_product_name(nombre))
+            if es_excluido(nombre):
+                continue
             es_iphone = "iphone" in (nombre or "").lower()
             if es_iphone and not ram:
                 ram = ram_por_modelo_iphone(nombre) or ""
@@ -1167,6 +1169,8 @@ def obtener_productos_desde_api(objetivo: int = 72, source_label: str = '1'):
 
             nombre, cap, ram = extraer_nombre_memoria_capacidad(titulo)
             nombre = quitar_5g(titlecase_product_name(nombre))
+            if es_excluido(nombre):
+                continue
             es_iphone = "iphone" in (nombre or "").lower()
             if es_iphone and not ram:
                 ram = ram_por_modelo_iphone(nombre) or ""
