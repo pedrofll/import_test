@@ -733,7 +733,10 @@ def extraer_ofertas_ficha(html):
         if not o["fila"]:
             continue
         if not (o["pct"] and 0 < o["pct"] < 90):
-            o["p_reg"] = o["p_act"]          # la web de origen no da descuento: no se inventa
+            # La fila no trae %: se usa el precio de referencia de esa misma variante que da la web de origen
+            # (el de la tarjeta destacada o el que sale de los % de las otras tiendas), si es razonable.
+            ref = refs.get((o["ram"], o["rom"]))
+            o["p_reg"] = ref if (ref and ref > o["p_act"] and o["p_act"] >= 0.4 * ref) else o["p_act"]
             continue
         ref = refs.get((o["ram"], o["rom"]))
         propio = round(o["p_act"] / (1 - o["pct"] / 100.0) / 10.0) * 10.0
@@ -832,6 +835,17 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
         for (ram, rom), lista in por_var.items():
             lista.sort(key=lambda x: x["p_act"])
             usadas = {k for k in productos_por_clave if k.startswith(f"{nombre}|{ram}|{rom}|".lower())}
+            # Precio anterior que el listado ya da para este modelo y variante (p. ej. 1.400 € del Xiaomi 18 Pro 12/256)
+            ref_listado = 0.0
+            for k in usadas:
+                try:
+                    ref_listado = max(ref_listado, float(productos_por_clave[k]["p_reg"]))
+                except (TypeError, ValueError, KeyError):
+                    pass
+            if ref_listado:
+                for o in lista:
+                    if o["p_reg"] <= o["p_act"] < ref_listado and o["p_act"] >= 0.4 * ref_listado:
+                        o["p_reg"] = ref_listado
             huecos = MAX_OFERTAS_POR_VARIANTE - len(usadas)
             for o in lista:
                 if huecos <= 0:
