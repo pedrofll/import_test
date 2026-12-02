@@ -201,7 +201,7 @@ def acortar_url(url):
     except:
         return url
 
-def expandir_url(url: str) -> str:
+def _expandir_url_raw(url: str) -> str:
     """
     Expande enlaces (redirects + acortadores + wrappers), con especial cuidado en:
       - Amazon: NO extraer del HTML (evita devolver sprites/recursos).
@@ -444,6 +444,56 @@ TIENDAS_ESPANA = [
     "powerplanet",
 ]
 
+
+_RE_ASIN = re.compile(r"/(?:dp|gp/product)/([A-Z0-9]{10})(?=/|$)", re.I)
+
+def _amazon_es(url_imp, url_exp):
+    """Enlace limpio de Amazon España (https://www.amazon.es/dp/<ASIN>) o '' si no se encuentra.
+    Al expandir desde fuera de España, Amazon redirige el enlace amazon.es a amazon.com (con otro producto) o a una
+    búsqueda. Ese destino no vale: se usa el enlace amazon.es original o el que Amazon guarda en 'ar_su'."""
+    cands = []
+    for u in (url_imp, url_exp):
+        if not u:
+            continue
+        cands.append(u)
+        try:
+            for v in urllib.parse.parse_qs(urllib.parse.urlparse(u).query).get("ar_su", []):
+                cands.append(v)
+        except Exception:
+            pass
+    for u in cands:
+        try:
+            pu = urllib.parse.urlparse(u)
+            if pu.netloc.lower().endswith("amazon.es"):
+                m = _RE_ASIN.search(pu.path)
+                if m:
+                    return f"https://www.amazon.es/dp/{m.group(1).upper()}"
+        except Exception:
+            continue
+    return ""
+
+def expandir_url(url: str) -> str:
+    exp = _expandir_url_raw(url)
+    if "amazon." in urllib.parse.urlparse(url or "").netloc.lower() or "amazon." in urllib.parse.urlparse(exp or "").netloc.lower():
+        return _amazon_es(url, exp) or exp
+    return exp
+
+_RE_GB_URL = re.compile(r"(?<!\d)(\d{1,4})[-_ ]?(gb|tb)(?![a-z])")
+
+def _variante_distinta_en_url(url, ram, rom):
+    """True si el propio enlace de la tienda dice otra RAM o almacenamiento que la variante indicada
+    (p. ej. .../galaxy-a37-5g-6gb-128gb para una ficha que lo da como 8/128). Si el enlace no lo dice, no se puede saber."""
+    try:
+        path = urllib.parse.unquote(urllib.parse.urlparse(url or "").path).lower()
+        toks = [int(n) * (1024 if u == "tb" else 1) for n, u in _RE_GB_URL.findall(path)]
+        ram_n = int(re.search(r"\d+", ram).group())
+        m = re.search(r"(\d+)\s*(TB|GB)", rom, re.I)
+        rom_n = int(m.group(1)) * (1024 if m.group(2).upper() == "TB" else 1)
+    except Exception:
+        return False
+    rams = {t for t in toks if t < 32}
+    stor = {t for t in toks if t >= 32}
+    return bool((rams and ram_n not in rams) or (stor and rom_n not in stor))
 
 def detectar_enviado_desde(fuente):
     return "España" if (fuente or "").strip().lower() in TIENDAS_ESPANA else ""
@@ -875,6 +925,10 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
                     print(f"   ⏭️ {nombre} ({fuente}): enlace que no lleva a la ficha del móvil. No se importa.", flush=True)
                     continue
                 url_exp, sin_afil, con_afil, url_oferta = enl
+                if _variante_distinta_en_url(sin_afil, ram, rom):
+                    print(f"   ⏭️ {nombre} {ram}/{rom} ({fuente}): el enlace es de otra variante de memoria. No se importa.", flush=True)
+                    _CLAVES_SOSPECHOSAS.add(clave)
+                    continue
                 ver = "Versión Global" if fuente in _FUENTES_ES_6 else "Global Version"
                 p_act, p_reg = _fmt_precio(o["p_act"]), _fmt_precio(o["p_reg"])
                 print(f"Detectado {nombre} (ficha del modelo)")
