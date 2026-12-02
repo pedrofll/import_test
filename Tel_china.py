@@ -35,7 +35,7 @@ AFF_ALIEXPRESS = os.getenv("AFF_ALIEXPRESS", "").strip()
 AFF_AMAZON = os.getenv("AFF_AMAZON", "").strip()
 AFF_FNAC = os.getenv("AFF_FNAC", "").strip()
 AFF_MEDIAMARKT = os.getenv("AFF_MEDIAMARKT", "").strip()
-AFF_POWERPLANET = os.getenv("AFF_POWERPLANET", "").strip()
+AFF_POWERPLANET = ""  # Powerplanet no tiene afiliación: enlace limpio, se ignore o no el secreto
 AFF_GSHOPPER = os.getenv("AFF_GSHOPPER", "").strip()
 AFF_TRADINGSENZHEN = os.getenv("AFF_TRADINGSENZHEN", "").strip()
 # ✅ NUEVO: DHGate
