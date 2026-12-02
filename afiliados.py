@@ -62,6 +62,8 @@ def con_mi_afiliado(url, clave=None):
         return base
     if "{url}" in aff:
         return aff.replace("{url}", urllib.parse.quote(base, safe=""))
+    if aff[0] in "/#":
+        return base + aff
     if aff[0] in "?&":
         aff = aff[1:]
     return base + ("&" if "?" in base else "?") + aff

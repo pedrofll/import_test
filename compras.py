@@ -75,6 +75,8 @@ def _unir_aff(url, aff):
     a = (aff or "").strip()
     if not a:
         return url
+    if a[0] in "/#":   # el secreto es un trozo de ruta (p. ej. /ref=nosim?tag=...): se pega tal cual
+        return url + a
     if a[0] in "?&":
         a = a[1:]
     return url + ("&" if "?" in url else "?") + a
@@ -96,6 +98,8 @@ def _con_afiliado(url, aff):
     if "{url}" in aff:
         return aff.replace("{url}", urllib.parse.quote(url, safe=""))
     aff = aff.strip()
+    if aff[:1] in ("/", "#"):
+        return url + aff
     if aff[:1] in ("?", "&"):
         aff = aff[1:]
     return url + ("&" if "?" in url else "?") + aff
@@ -848,7 +852,7 @@ def _enlaces_oferta(fuente, url_imp):
     if not u:
         return None
     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
-        con = f"{u}{ID_AFILIADO_MEDIAMARKT}"
+        con = _unir_aff(u, ID_AFILIADO_MEDIAMARKT)
     elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
         con = _unir_aff(u, ID_AFILIADO_ALIEXPRESS)
     elif fuente == "Fnac" and ID_AFILIADO_FNAC:
@@ -859,11 +863,11 @@ def _enlaces_oferta(fuente, url_imp):
             aff = "&" + aff[1:]
         con = f"{u}{aff}"
     elif fuente == "Amazon" and ID_AFILIADO_AMAZON:
-        con = f"{u}{ID_AFILIADO_AMAZON}"
+        con = _unir_aff(u, ID_AFILIADO_AMAZON)
     elif fuente == "Phone House" and ID_AFILIADO_PHONE_HOUSE:
-        con = f"{u}{ID_AFILIADO_PHONE_HOUSE}"
+        con = _unir_aff(u, ID_AFILIADO_PHONE_HOUSE)
     elif fuente == "Xiaomi Store" and ID_AFILIADO_XIAOMI_STORE:
-        con = f"{u}{ID_AFILIADO_XIAOMI_STORE}"
+        con = _unir_aff(u, ID_AFILIADO_XIAOMI_STORE)
     elif fuente == "El Corte Inglés" and ID_AFILIADO_ELCORTEINGLES:
         con = _con_afiliado(u, ID_AFILIADO_ELCORTEINGLES)
     elif fuente == "Miravia" and ID_AFILIADO_MIRAVIA:
@@ -1131,7 +1135,7 @@ def obtener_datos_remotos():
 
                     # Construir URL con afiliado usando variables de entorno
                     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_MEDIAMARKT}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_MEDIAMARKT)
                     elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
                         url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_ALIEXPRESS)
                     elif fuente == "Fnac" and ID_AFILIADO_FNAC:
@@ -1142,11 +1146,11 @@ def obtener_datos_remotos():
                             aff = "&" + aff[1:]
                         url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{aff}"
                     elif fuente == "Amazon" and ID_AFILIADO_AMAZON:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_AMAZON}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_AMAZON)
                     elif fuente == "Phone House" and ID_AFILIADO_PHONE_HOUSE:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_PHONE_HOUSE}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_PHONE_HOUSE)
                     elif fuente == "Xiaomi Store" and ID_AFILIADO_XIAOMI_STORE:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_XIAOMI_STORE}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_XIAOMI_STORE)
                     elif fuente == "El Corte Inglés" and ID_AFILIADO_ELCORTEINGLES:
                         url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_ELCORTEINGLES)
                     elif fuente == "Miravia" and ID_AFILIADO_MIRAVIA:
@@ -1343,7 +1347,7 @@ def obtener_datos_remotos():
 
                     # Construir URL con afiliado usando variables de entorno (mismo comportamiento que el parser HTML)
                     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_MEDIAMARKT}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_MEDIAMARKT)
                     elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
                         url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_ALIEXPRESS)
                     elif fuente == "Fnac" and ID_AFILIADO_FNAC:
@@ -1354,11 +1358,11 @@ def obtener_datos_remotos():
                             aff = "&" + aff[1:]
                         url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{aff}"
                     elif fuente == "Amazon" and ID_AFILIADO_AMAZON:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_AMAZON}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_AMAZON)
                     elif fuente == "Phone House" and ID_AFILIADO_PHONE_HOUSE:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_PHONE_HOUSE}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_PHONE_HOUSE)
                     elif fuente == "Xiaomi Store" and ID_AFILIADO_XIAOMI_STORE:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_XIAOMI_STORE}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_XIAOMI_STORE)
                     elif fuente == "El Corte Inglés" and ID_AFILIADO_ELCORTEINGLES:
                         url_sin_acortar_con_mi_afiliado = _con_afiliado(url_importada_sin_afiliado, ID_AFILIADO_ELCORTEINGLES)
                     elif fuente == "Miravia" and ID_AFILIADO_MIRAVIA:
