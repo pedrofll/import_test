@@ -10,6 +10,7 @@ import json
 import re
 import base64
 from datetime import datetime
+from html import unescape as _unescape
 from bs4 import BeautifulSoup
 from woocommerce import API
 
@@ -582,6 +583,19 @@ def _normalizar_nombre(raw):
         n = n[len("Xiaomi "):]
     return quitar_5g(n)
 
+# Parámetros de seguimiento/afiliado de la web de origen (awin, utm...). Los que identifican el producto
+# (p. ej. modelCode en Samsung o skucode en HONOR) no coinciden con ninguno y se conservan.
+_PARAMS_RASTREO = re.compile(
+    r"^(utm_.*|aw.*|cid|wi|clickref\d*|sv_.*|sv\d+|gad_.*|gclid|fbclid|irclickid|ran(mid|eaid|siteid)|affid|aff_.*|mc_.*|cmp)$", re.I)
+
+def _quitar_rastreo(url):
+    try:
+        pu = urllib.parse.urlparse(url)
+        q = [(k, v) for k, v in urllib.parse.parse_qsl(pu.query, keep_blank_values=True) if not _PARAMS_RASTREO.match(k)]
+        return urllib.parse.urlunparse(pu._replace(query=urllib.parse.urlencode(q, safe=":/,"), fragment=""))
+    except Exception:
+        return url
+
 _TIENDAS_URL_LIMPIA = ("miravia.es", "carrefour.es", "powerplanetonline.com", "pccomponentes.com", "phonehouse.es",
                        "mi.com", "amazon.es", "elcorteingles.es", "mediamarkt.es")
 
@@ -601,7 +615,12 @@ def _limpiar_enlace_tienda(url, fuente):
             return ""  # listado genérico, no es la ficha del móvil
         if "miravia.es" in host and not re.match(r"https?://(www\.)?miravia\.es/p/", u):
             return ""  # portada o redirección genérica, no es la ficha del móvil
-    return u
+        return u
+    # Resto de tiendas (Samsung Store, HONOR Store, PCBox, Joom...): se quita el afiliado de la web de origen
+    # y se deja lo que identifica el producto. Fnac conserva su oref y se trata aparte.
+    if "fnac." in host:
+        return u
+    return _quitar_rastreo(u)
 
 
 # ---------------------------------------------------------------------------
@@ -924,6 +943,7 @@ def obtener_datos_remotos():
 
             motivos = {}
             n_antes = len(productos_por_clave)
+            validos = 0
             for item in items:
                 try:
                     link_el = item.select_one("a.text-white")
@@ -1106,6 +1126,7 @@ def obtener_datos_remotos():
                     # -----------------------------------
 
                     clave = f"{nombre}|{ram}|{rom}|{fuente}".lower()
+                    validos += 1
                     if clave not in productos_por_clave:
                         productos_por_clave[clave] = {
                             "nombre": nombre,
@@ -1148,7 +1169,7 @@ def obtener_datos_remotos():
                     k = f"error {type(e).__name__}: {str(e)[:70]}"
                     motivos[k] = motivos.get(k, 0) + 1
                     continue
-            if items and len(productos_por_clave) == n_antes:
+            if items and validos == 0:
                 print(f"⚠️ {len(items)} elementos 'ul.grid li' pero 0 productos válidos. Motivos: {motivos}")
                 print(f"   Primer elemento (HTML): {str(items[0])[:700]}")
                 if not items_json:
@@ -1369,9 +1390,15 @@ def sincronizar(remotos):
         if match_remoto:
             cambios = []
             update_data = {"meta_data": []}
-            if str(local.get('name', '')) != match_remoto['nombre']:
+            if _unescape(str(local.get('name', ''))) != match_remoto['nombre']:
                 cambios.append(f"nombre ({local.get('name')} -> {match_remoto['nombre']})")
                 update_data["name"] = match_remoto['nombre']
+                try:
+                    _cp, _ch, _ = resolver_jerarquia(match_remoto['nombre'], cache_categorias)
+                    update_data["categories"] = [{"id": _cp}, {"id": _ch}]
+                    cambios.append("categoría")
+                except Exception as e:
+                    print(f"   ⚠️ {match_remoto['nombre']}: no se pudo cambiar de categoría ({e}).", flush=True)
             _ic = match_remoto.get('imagen_carpeta')
             if _ic and meta.get('imagen_carpeta', '') != _ic:
                 cambios.append("foto (carpeta)")
