@@ -230,6 +230,82 @@ def extract_ficha_tecnica(html_text: str) -> Dict[str, str]:
     return specs
 
 
+def _texto_valor(td) -> str:
+    """Texto de la celda de valor sin los desplegables/explicaciones (details) ni flechas de comparación."""
+    import copy
+    td = copy.copy(td)
+    for x in td.find_all(["details", "summary", "script", "style"]):
+        x.decompose()
+    t = re.sub(r"\s+", " ", td.get_text(" ", strip=True)).strip()
+    t = re.sub(r"\s*[↑↓]+\s*$", "", t).strip()
+    t = re.sub(r"\s+([,.;:)])", r"\1", t)
+    t = re.sub(r"\(\s+", "(", t)
+    return t
+
+
+def extract_ficha_secciones(html_text: str) -> List[Tuple[str, List[Tuple[str, str]]]]:
+    """Smart-GSM reparte la ficha en varias tablas (Redes, Display, Cámara, Batería...), cada una bajo
+    una etiqueta de sección, dentro del bloque que sigue a <h2>Características técnicas <modelo></h2>.
+    Devuelve [(sección, [(campo, valor), ...]), ...]."""
+    soup = BeautifulSoup(html_text, "html.parser")
+
+    h2 = None
+    for tag in soup.find_all(["h2", "h3"]):
+        t = tag.get_text(" ", strip=True).lower()
+        if re.search(r"caracter[ií]sticas t[eé]cnicas", t) or ("ficha" in t and "técnica" in t):
+            h2 = tag
+            break
+
+    secciones: List[Tuple[str, List[Tuple[str, str]]]] = []
+    if h2 is not None and h2.parent is not None:
+        for bloque in h2.parent.find_all("div", recursive=False):
+            tabla = bloque.find("table")
+            if tabla is None:
+                continue
+            etiqueta = bloque.find("div")
+            nombre = re.sub(r"\s+", " ", etiqueta.get_text(" ", strip=True)).strip() if etiqueta is not None else ""
+            filas: List[Tuple[str, str]] = []
+            for tr in tabla.find_all("tr"):
+                tds = tr.find_all("td")
+                if len(tds) < 2:
+                    continue
+                strong = tds[0].find("strong")
+                label = (strong or tds[0]).get_text(" ", strip=True)
+                label = re.sub(r"\s+", " ", label).strip()
+                value = _texto_valor(tds[1])
+                if not label or not value:
+                    continue
+                if any(label.lower().startswith(pfx) for pfx in BANNED_LABEL_PREFIXES):
+                    continue
+                filas.append((label, value))
+            if filas:
+                secciones.append((nombre or "Ficha técnica", filas))
+
+    if not secciones:
+        # Respaldo: diseño antiguo (una sola tabla)
+        plano = extract_ficha_tecnica(html_text)
+        if plano:
+            secciones = [("Ficha técnica", list(plano.items()))]
+    return secciones
+
+
+def build_specs_html_secciones(secciones: List[Tuple[str, List[Tuple[str, str]]]]) -> str:
+    """HTML mínimo que WordPress conserva en la descripción de una categoría (solo <b> y <strong>,
+    saltos de línea normales). Cada sección empieza con una línea <b>Nombre</b> y sus filas son
+    <strong>Campo:</strong> valor. El tema/plugin que lo muestra puede maquetarlo a partir de eso."""
+    bloques = []
+    for nombre, filas in secciones:
+        lineas = [f"<b>{html.escape(nombre)}</b>"]
+        for k, v in filas:
+            k_esc = html.escape(str(k).strip().rstrip(":"))
+            v_esc = html.escape(str(v).strip())
+            if k_esc and v_esc:
+                lineas.append(f"<strong>{k_esc}:</strong> {v_esc}")
+        if len(lineas) > 1:
+            bloques.append("\n".join(lineas))
+    return "\n\n".join(bloques)
+
+
 def build_specs_html_table(specs: Dict[str, str]) -> str:
     """Genera HTML legible en Woo con formato `Campo: valor`.
 
@@ -479,11 +555,11 @@ def build_smartgsm_url(slug: str) -> str:
     return f"{SMARTGSM_BASE}/{slug}"
 
 
-def fetch_specs_for_candidates(slugs: List[str]) -> Tuple[Optional[str], Dict[str, str], List[str]]:
+def fetch_specs_for_candidates(slugs: List[str]) -> Tuple[Optional[str], List[Tuple[str, List[Tuple[str, str]]]], List[str]]:
     """Intenta varios slugs hasta que encuentra ficha válida.
 
     Returns:
-        (url_encontrada, specs_dict, slugs_probados)
+        (url_encontrada, secciones, slugs_probados)
     """
     tried: List[str] = []
     for s in slugs:
@@ -494,14 +570,14 @@ def fetch_specs_for_candidates(slugs: List[str]) -> Tuple[Optional[str], Dict[st
             time.sleep(SLEEP_SECONDS)
             continue
 
-        specs = extract_ficha_tecnica(html_text)
-        # Consideramos válido si hay al menos 4 campos (evita falsas coincidencias)
-        if len(specs) >= 4:
-            return url, specs, tried
+        secciones = extract_ficha_secciones(html_text)
+        # Consideramos válido si hay al menos 4 campos en total (evita falsas coincidencias)
+        if sum(len(f) for _, f in secciones) >= 4:
+            return url, secciones, tried
 
         time.sleep(SLEEP_SECONDS)
 
-    return None, {}, tried
+    return None, [], tried
 
 
 # ----------------------------- Main logic ----------------------------------
@@ -562,8 +638,10 @@ def main() -> int:
                 continue
 
         current_desc = (term.get("description") or "").strip()
-        if current_desc and not OVERWRITE:
-            # ya hay descripción, no sobreescribimos
+        # Las descripciones del formato antiguo (solo la primera tabla, sin secciones <b>) se rehacen solas.
+        formato_nuevo = "<b>" in current_desc
+        if current_desc and formato_nuevo and not OVERWRITE:
+            # ya hay descripción completa, no sobreescribimos
             continue
 
         print("------------------------------------------------------------")
@@ -572,7 +650,7 @@ def main() -> int:
 
         cands = candidate_slugs(slug, name, parent_slug)
 
-        url, specs, tried = fetch_specs_for_candidates(cands)
+        url, secciones, tried = fetch_specs_for_candidates(cands)
 
         if not url:
             print(f"   ❌ NO ENCONTRADA ficha en Smart-GSM con slugs: {tried[:8]}{' ...' if len(tried) > 8 else ''}")
@@ -580,17 +658,19 @@ def main() -> int:
             continue
 
         print(f"   ✅ Ficha encontrada: {url}")
-        print(f"   🔎 Campos extraídos: {len(specs)}")
+        n_campos = sum(len(f) for _, f in secciones)
+        print(f"   🔎 Secciones: {len(secciones)} | Campos extraídos: {n_campos}")
 
         # Log de algunos campos (sin saturar)
         shown = 0
-        for k, v in specs.items():
-            if shown >= 10:
-                break
-            print(f"      - {k}: {v}")
-            shown += 1
+        for nombre_sec, filas in secciones:
+            for k, v in filas:
+                if shown >= 10:
+                    break
+                print(f"      - [{nombre_sec}] {k}: {v}")
+                shown += 1
 
-        new_html = build_specs_html_table(specs)
+        new_html = build_specs_html_secciones(secciones)
         if not new_html:
             print("   ⚠️ No se generó HTML (sin datos).")
             summary_no_encontradas.append({"nombre": name, "id": term_id, "slug": slug, "slugs_probados": tried})
@@ -599,7 +679,7 @@ def main() -> int:
         try:
             woocommerce_update_category_description(woo, term_id, new_html)
             print("   💾 DESCRIPCIÓN actualizada en Woo ✅")
-            summary_actualizadas.append({"nombre": name, "id": term_id, "campos": len(specs), "url": url})
+            summary_actualizadas.append({"nombre": name, "id": term_id, "campos": n_campos, "url": url})
         except Exception as e:
             print(f"   ❌ ERROR actualizando en Woo: {e}")
             summary_errores.append({"nombre": name, "id": term_id, "error": str(e)})
