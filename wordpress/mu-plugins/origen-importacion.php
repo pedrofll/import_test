@@ -1,0 +1,166 @@
+<?php
+/**
+ * Plugin Name: Origen de importación (productos)
+ * Description: Lista de productos: columnas Origen, Tienda, Enlace de compra, Precio original y Precio oferta, con filtros por origen y por tienda.
+ */
+if (!defined('ABSPATH')) { exit; }
+
+function odm_origenes() {
+    return array(
+        'tradin'   => array('Tradin',    'tradingshenzhen'),
+        'compras'  => array('Compras',   'comprasmart'),
+        'tel_china'=> array('Tel_china', 'Telegram_Chinabay'),
+        'china'    => array('China',     'chinabay.es'),
+        'phone'    => array('Phone House','phonehouse'),
+        'samsung'  => array('Samsung',   'samsung.com'),
+    );
+}
+
+function odm_etiqueta_origen($valor) {
+    foreach (odm_origenes() as $o) {
+        if ($valor !== '' && stripos($valor, $o[1]) !== false) { return $o[0]; }
+    }
+    return $valor !== '' ? $valor : '—';
+}
+
+function odm_tiendas() {
+    global $wpdb;
+    $r = $wpdb->get_col("SELECT DISTINCT pm.meta_value FROM {$wpdb->postmeta} pm JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = 'fuente' AND pm.meta_value <> '' AND p.post_type = 'product' AND p.post_status IN ('publish','draft','pending','private') ORDER BY pm.meta_value");
+    return is_array($r) ? $r : array();
+}
+
+add_filter('manage_edit-product_columns', function ($cols) {
+    unset($cols['featured'], $cols['sku'], $cols['product_tag'], $cols['taxonomy-product_brand'], $cols['product_brand'], $cols['is_in_stock'], $cols['price']);
+    $extra = array(
+        'odm_origen' => 'Origen',
+        'odm_tienda' => 'Tienda',
+        'odm_vista' => 'Vista del producto',
+        'odm_enlace_imp' => 'Enlace importado',
+        'odm_enlace' => 'Enlace de venta',
+        'odm_precio_oferta' => 'Precio oferta',
+        'odm_precio_orig' => 'Precio original',
+    );
+    $nuevo = array();
+    $puesto = false;
+    foreach ($cols as $k => $v) {
+        $nuevo[$k] = $v;
+        if ($k === 'name') { $nuevo = array_merge($nuevo, $extra); $puesto = true; }
+    }
+    if (!$puesto) { $nuevo = array_merge($nuevo, $extra); }
+    return $nuevo;
+}, 20);
+
+add_action('manage_product_posts_custom_column', function ($col, $post_id) {
+    if ($col === 'odm_vista') {
+        $u = get_permalink($post_id);
+        if (!$u) { echo '—'; return; }
+        echo '<a href="' . esc_url($u) . '" target="_blank" rel="noopener">Ver producto</a>';
+        return;
+    }
+    if ($col === 'odm_tienda') {
+        $t = (string) get_post_meta($post_id, 'fuente', true);
+        echo '<strong>' . esc_html($t !== '' ? $t : '—') . '</strong>';
+        return;
+    }
+    if ($col === 'odm_enlace') {
+        $u = (string) get_post_meta($post_id, 'url_oferta', true);
+        if ($u === '') { echo '—'; return; }
+        $txt = preg_replace('#^https?://#', '', $u);
+        if (strlen($txt) > 28) { $txt = substr($txt, 0, 27) . '…'; }
+        echo '<a href="' . esc_url($u) . '" target="_blank" rel="noopener">' . esc_html($txt) . '</a>';
+        return;
+    }
+    if ($col === 'odm_enlace_imp') {
+        $u = (string) get_post_meta($post_id, 'enlace_de_compra_importado', true);
+        if ($u === '') { $u = (string) get_post_meta($post_id, 'enlace_importado', true); }
+        if ($u === '') { echo '—'; return; }
+        $txt = preg_replace('#^https?://(www\.)?#', '', $u);
+        if (strlen($txt) > 28) { $txt = substr($txt, 0, 27) . '…'; }
+        echo '<a href="' . esc_url($u) . '" target="_blank" rel="noopener" title="' . esc_attr($u) . '">' . esc_html($txt) . '</a>';
+        return;
+    }
+    if ($col === 'odm_precio_orig' || $col === 'odm_precio_oferta') {
+        $p = wc_get_product($post_id);
+        if (!$p) { echo '—'; return; }
+        $reg = $p->get_regular_price();
+        $sale = $p->get_sale_price();
+        if ($col === 'odm_precio_orig') {
+            echo $reg !== '' ? wp_kses_post(wc_price($reg)) : '—';
+        } else {
+            $of = ($sale !== '') ? $sale : $p->get_price();
+            echo $of !== '' ? '<strong>' . wp_kses_post(wc_price($of)) . '</strong>' : '—';
+        }
+        return;
+    }
+    if ($col !== 'odm_origen') { return; }
+    $v = (string) get_post_meta($post_id, 'importado_de', true);
+    echo '<span class="odm-badge">' . esc_html(odm_etiqueta_origen($v)) . '</span>';
+}, 10, 2);
+
+add_filter('manage_edit-product_sortable_columns', function ($cols) {
+    $cols['odm_origen'] = 'odm_origen';
+    $cols['odm_tienda'] = 'odm_tienda';
+    $cols['odm_precio_orig'] = 'odm_precio_orig';
+    $cols['odm_precio_oferta'] = 'odm_precio_oferta';
+    return $cols;
+});
+
+add_action('restrict_manage_posts', function ($post_type) {
+    if ($post_type !== 'product') { return; }
+    $sel = isset($_GET['odm_origen']) ? sanitize_key($_GET['odm_origen']) : '';
+    echo '<select name="odm_origen"><option value="">Todos los orígenes</option>';
+    foreach (odm_origenes() as $k => $o) {
+        printf('<option value="%s"%s>%s</option>', esc_attr($k), selected($sel, $k, false), esc_html($o[0]));
+    }
+    printf('<option value="manual"%s>Sin importar (manual)</option>', selected($sel, 'manual', false));
+    echo '</select>';
+    $st = isset($_GET['odm_tienda']) ? sanitize_text_field(wp_unslash($_GET['odm_tienda'])) : '';
+    echo '<select name="odm_tienda"><option value="">Todas las tiendas</option>';
+    foreach (odm_tiendas() as $t) {
+        printf('<option value="%s"%s>%s</option>', esc_attr($t), selected($st, $t, false), esc_html($t));
+    }
+    echo '</select>';
+});
+
+add_action('pre_get_posts', function ($q) {
+    if (!is_admin() || !$q->is_main_query()) { return; }
+    global $pagenow;
+    if ($pagenow !== 'edit.php' || $q->get('post_type') !== 'product') { return; }
+    $mq = (array) $q->get('meta_query');
+    $sel = isset($_GET['odm_origen']) ? sanitize_key($_GET['odm_origen']) : '';
+    if ($sel !== '') {
+        $o = odm_origenes();
+        if ($sel === 'manual') {
+            $mq[] = array('relation' => 'OR',
+                array('key' => 'importado_de', 'compare' => 'NOT EXISTS'),
+                array('key' => 'importado_de', 'value' => '', 'compare' => '='));
+        } elseif (isset($o[$sel])) {
+            $mq[] = array('key' => 'importado_de', 'value' => $o[$sel][1], 'compare' => 'LIKE');
+        }
+    }
+    $st = isset($_GET['odm_tienda']) ? sanitize_text_field(wp_unslash($_GET['odm_tienda'])) : '';
+    if ($st !== '') {
+        $mq[] = array('key' => 'fuente', 'value' => $st, 'compare' => '=');
+    }
+    if ($mq) { $q->set('meta_query', $mq); }
+    $ob = $q->get('orderby');
+    if ($ob === 'odm_origen') { $q->set('meta_key', 'importado_de'); $q->set('orderby', 'meta_value'); }
+    if ($ob === 'odm_tienda') { $q->set('meta_key', 'fuente'); $q->set('orderby', 'meta_value'); }
+    if ($ob === 'odm_precio_orig') { $q->set('meta_key', '_regular_price'); $q->set('orderby', 'meta_value_num'); }
+    if ($ob === 'odm_precio_oferta') { $q->set('meta_key', '_price'); $q->set('orderby', 'meta_value_num'); }
+});
+
+add_action('admin_head', function () {
+    global $pagenow;
+    if ($pagenow !== 'edit.php' || (isset($_GET['post_type']) ? $_GET['post_type'] : '') !== 'product') { return; }
+    echo '<style>
+    .wp-list-table th.column-odm_origen, .wp-list-table td.column-odm_origen { width: 130px; white-space: nowrap; }
+    .wp-list-table th.column-odm_tienda, .wp-list-table td.column-odm_tienda { width: 120px; white-space: nowrap; font-size: 14px; }
+    .wp-list-table th.column-odm_vista, .wp-list-table td.column-odm_vista { width: 120px; white-space: nowrap; font-size: 14px; }
+    .wp-list-table th.column-odm_enlace_imp, .wp-list-table td.column-odm_enlace_imp { width: 200px; white-space: nowrap; font-size: 14px; }
+    .wp-list-table th.column-odm_enlace, .wp-list-table td.column-odm_enlace { width: 200px; white-space: nowrap; font-size: 14px; }
+    .wp-list-table th.column-odm_precio_orig, .wp-list-table td.column-odm_precio_orig, .wp-list-table th.column-odm_precio_oferta, .wp-list-table td.column-odm_precio_oferta { width: 110px; white-space: nowrap; font-size: 14px; }
+    .wp-list-table th.column-name, .wp-list-table td.column-name { width: 22%; }
+    .odm-badge { display:inline-block; padding:5px 12px; border-radius:999px; background:#e8f0fe; color:#1a3d8f; font-size:14px; font-weight:600; line-height:1.2; white-space:nowrap; }
+    </style>';
+});
