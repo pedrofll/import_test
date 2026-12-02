@@ -24,7 +24,7 @@ TIENDAS = {
     "gshopper":        (("gshopper.com",), "AFF_GSHOPPER", True),
     "dhgate":          (("dhgate.com",), "AFF_DHGATE", True),
     "tradingshenzhen": (("tradingshenzhen.com",), "AFF_TRADINGSENZHEN", True),
-    "fnac":            (("fnac.es",), "AFF_FNAC", False),
+    "fnac":            (("fnac.es",), "AFF_FNAC", True),
     "aliexpress":      (("aliexpress.com", "aliexpress.us", "aliexpress.es"), "AFF_ALIEXPRESS", False),
 }
 

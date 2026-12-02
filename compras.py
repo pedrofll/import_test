@@ -69,6 +69,16 @@ def _norm_import_id(v: str) -> str:
 
 ID_IMPORTACION_NORM = _norm_import_id(ID_IMPORTACION)
 ID_AFILIADO_ALIEXPRESS = os.environ.get("AFF_ALIEXPRESS", "")
+
+def _unir_aff(url, aff):
+    """Añade mi afiliado a la URL con ? o & según corresponda (el secreto puede venir con o sin ? / &)."""
+    a = (aff or "").strip()
+    if not a:
+        return url
+    if a[0] in "?&":
+        a = a[1:]
+    return url + ("&" if "?" in url else "?") + a
+
 ID_AFILIADO_MEDIAMARKT = os.environ.get("AFF_MEDIAMARKT", "")
 ID_AFILIADO_AMAZON = os.environ.get("AFF_AMAZON", "")
 ID_AFILIADO_FNAC = os.environ.get("AFF_FNAC", "")
@@ -839,7 +849,7 @@ def _enlaces_oferta(fuente, url_imp):
     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
         con = f"{u}{ID_AFILIADO_MEDIAMARKT}"
     elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
-        con = f"{u}{ID_AFILIADO_ALIEXPRESS}"
+        con = _unir_aff(u, ID_AFILIADO_ALIEXPRESS)
     elif fuente == "Fnac" and ID_AFILIADO_FNAC:
         aff = ID_AFILIADO_FNAC
         if u.endswith("&") and aff.startswith("?"):
@@ -1122,7 +1132,7 @@ def obtener_datos_remotos():
                     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
                         url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_MEDIAMARKT}"
                     elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_ALIEXPRESS}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_ALIEXPRESS)
                     elif fuente == "Fnac" and ID_AFILIADO_FNAC:
                         aff = ID_AFILIADO_FNAC
                         if url_importada_sin_afiliado.endswith("&") and aff.startswith("?"):
@@ -1334,7 +1344,7 @@ def obtener_datos_remotos():
                     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
                         url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_MEDIAMARKT}"
                     elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
-                        url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_ALIEXPRESS}"
+                        url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_ALIEXPRESS)
                     elif fuente == "Fnac" and ID_AFILIADO_FNAC:
                         aff = ID_AFILIADO_FNAC
                         if url_importada_sin_afiliado.endswith("&") and aff.startswith("?"):

@@ -154,7 +154,7 @@ def normalizar_url_aliexpress(url: str) -> str:
     if not m:
         m = re.search(r"/i/(\d+)\.html", u)
     if m:
-        return f"https://www.aliexpress.com/item/{m.group(1)}.html"
+        return f"https://es.aliexpress.com/item/{m.group(1)}.html"
     # fallback: cortar a .html
     low = u.lower()
     pos = low.find(".html")
