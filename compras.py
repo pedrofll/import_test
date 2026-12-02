@@ -629,6 +629,7 @@ def _limpiar_enlace_tienda(url, fuente):
 # ---------------------------------------------------------------------------
 MAX_OFERTAS_POR_VARIANTE = 5
 OBSOLETO_TRAS_AUSENCIAS = 2   # ejecuciones seguidas sin aparecer antes de retirar una oferta (1 = retirar a la primera)
+_CLAVES_SOSPECHOSAS = set()   # ofertas que hoy vienen con un precio absurdo: si ya estaban en la web, se retiran a la primera
 _FICHAS_FALLIDAS = set()   # modelos cuya ficha no se pudo leer hoy: no se retiran sus productos como obsoletos
 _RE_EXCLUIDO_FICHA = re.compile(r"\bdreame\b", re.I)
 _FUENTES_ES_6 = ["MediaMarkt", "AliExpress Plaza", "PcComponentes", "Fnac", "Amazon", "Phone House"]
@@ -845,8 +846,15 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
                     if not mas_barata:
                         continue
                     huecos += 1      # sustituye a una oferta que ya ocupaba hueco: no consume otro
-                if o["p_reg"] and o["p_act"] < 0.35 * o["p_reg"]:
-                    print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({o['p_act']} frente a {o['p_reg']}). No se importa.", flush=True)
+                otros = [x["p_act"] for x in lista if x is not o]
+                frente = o["p_reg"] if (o["p_reg"] and o["p_reg"] > o["p_act"]) else None
+                if otros:
+                    mediana_otros = _mediana(otros)
+                    if frente is None or mediana_otros > frente:
+                        frente = mediana_otros
+                if frente and o["p_act"] < 0.35 * frente:
+                    print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({o['p_act']} frente a {_fmt_precio(frente)} en las demás tiendas). No se importa.", flush=True)
+                    _CLAVES_SOSPECHOSAS.add(clave)
                     continue
                 enl = _enlaces_oferta(fuente, o["url_imp"])
                 if enl is None:
@@ -1100,6 +1108,7 @@ def obtener_datos_remotos():
                     try:
                         if float(p_reg) > 0 and float(p_act) < 0.35 * float(p_reg):
                             print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({p_act} frente a {p_reg}). No se importa.", flush=True)
+                            _CLAVES_SOSPECHOSAS.add(f"{nombre}|{ram}|{rom}|{fuente}".lower())
                             motivos["precio sospechoso"] = motivos.get("precio sospechoso", 0) + 1
                             continue
                     except ValueError:
@@ -1494,6 +1503,10 @@ def sincronizar(remotos):
                         _aus = int(_m.get('ausente_runs') or 0) + 1
                     except ValueError:
                         _aus = 1
+                    _kl = f"{local['name']}|{_m.get('memoria','')}|{_m.get('capacidad','')}|{_m.get('fuente','')}".lower()
+                    if _kl in _CLAVES_SOSPECHOSAS:
+                        _aus = OBSOLETO_TRAS_AUSENCIAS        # precio absurdo: no se espera un día más
+                        print(f"   🚫 Hoy llega con un precio sospechoso: se retira ya -> {local['name']} (ID: {local['id']})")
                     if _aus < OBSOLETO_TRAS_AUSENCIAS:
                         # La ficha solo enseña las 5 tiendas más baratas: una oferta puede salir y volver al día siguiente.
                         # Esperar evita borrar y recrear (otro ID, otro enlace) y volver a anunciarla en Telegram/Facebook.
