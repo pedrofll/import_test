@@ -34,6 +34,16 @@ ORIGENES_SIN_DUPLICAR = ("Telegram_Chinabay", "https://tradingshenzhen.com/", "h
 
 # --- PARÁMETROS DE AFILIADO (desde secrets) ---
 ID_AFILIADO_ALIEXPRESS = os.environ.get("AFF_ALIEXPRESS", "")
+
+def _unir_aff(url, aff):
+    """Añade mi afiliado a la URL con ? o & según corresponda (el secreto puede venir con o sin ? / &)."""
+    a = (aff or "").strip()
+    if not a:
+        return url
+    if a[0] in "?&":
+        a = a[1:]
+    return url + ("&" if "?" in url else "?") + a
+
 ID_AFILIADO_TRADINGSENZHEN = os.environ.get("AFF_TRADINGSENZHEN", "")
 ID_AFILIADO_MEDIAMARKT = os.environ.get("AFF_MEDIAMARKT", "")
 ID_AFILIADO_DHGATE = os.environ.get("AFF_DHGATE", "")
@@ -193,10 +203,10 @@ def procesar_afiliados_inteligente(url):
         if match_id:
             id_producto = match_id.group(1)
             url_base_limpia = f"https://es.aliexpress.com/item/{id_producto}.html"
-            return f"{url_base_limpia}{ID_AFILIADO_ALIEXPRESS}"
+            return _unir_aff(url_base_limpia, ID_AFILIADO_ALIEXPRESS)
         parsed = urlparse(url)
         url_base = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
-        return f"{url_base}{ID_AFILIADO_ALIEXPRESS}"
+        return _unir_aff(url_base, ID_AFILIADO_ALIEXPRESS)
     return url
 
 def analizar_pagina_interna(url_interna):
@@ -715,7 +725,7 @@ def obtener_productos_remotos():
                     _m_ali = re.search(r"/item/(\d{10,})", url_importada_sin_afiliado)
                     if _m_ali:
                         url_importada_sin_afiliado = f"https://es.aliexpress.com/item/{_m_ali.group(1)}.html"
-                    url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_ALIEXPRESS}"
+                    url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_ALIEXPRESS)
                 elif fuente_real == "Tradingshenzhen":
                     url_sin_acortar_con_mi_afiliado = f"{url_importada_sin_afiliado}{ID_AFILIADO_TRADINGSENZHEN}"
                 elif fuente_real == "Gshopper":
