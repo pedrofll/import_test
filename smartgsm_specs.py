@@ -550,6 +550,9 @@ def candidate_slugs(term_slug: str, term_name: str, parent_slug: str) -> List[st
         prefixed.extend([f"xiaomi-{s}" for s in slugs])
     if parent == 'realme':
         prefixed.extend([f"oppo-{s}" for s in slugs])
+    if parent == 'iphone':
+        # Smart-GSM publica los iPhone como 'apple-iphone-...'
+        prefixed.extend([f"apple-{s}" for s in slugs])
     if parent == 'nubia':
         # Smart-GSM lista Nubia bajo ZTE
         prefixed.extend([f"zte-{s}" for s in slugs])

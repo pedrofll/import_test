@@ -47,17 +47,24 @@ def _cargar_indice():
             hdr["Authorization"] = f"Bearer {tok}"
         r = requests.get(f"https://api.github.com/repos/{REPO}/contents/imagenes?ref=main", headers=hdr, timeout=20)
         if r.status_code == 200:
+            archivos = []
             for it in r.json():
                 nombre = it.get("name", "")
                 base, _, ext = nombre.rpartition(".")
                 if it.get("type") == "file" and ext.lower() in EXTENSIONES:
-                    sl = slug_modelo(base)
-                    _indice.setdefault(sl, nombre)
-                    # 'xiaomi-poco-f9-ultra' también vale para 'poco-f9-ultra' (y igual con redmi)
-                    if re.match(r"xiaomi-(poco|redmi)-", sl):
-                        _indice.setdefault(sl[len("xiaomi-"):], nombre)
-                    # sin guiones: 'realme-gt-8-pro' vale para 'Realme GT8 Pro' (realme-gt8-pro)
-                    _indice.setdefault("~" + sl.replace("-", ""), nombre)
+                    archivos.append((nombre, slug_modelo(base)))
+            # 1.º los nombres exactos; 2.º los alias (así 'iphone-17-pro-max.png' gana a 'apple-iphone-17-pro-max.png')
+            for nombre, sl in archivos:
+                _indice.setdefault(sl, nombre)
+            for nombre, sl in archivos:
+                # 'xiaomi-poco-f9-ultra' también vale para 'poco-f9-ultra' (y igual con redmi);
+                # 'apple-iphone-17e' vale para 'iphone-17e'
+                if re.match(r"xiaomi-(poco|redmi)-", sl):
+                    _indice.setdefault(sl[len("xiaomi-"):], nombre)
+                if re.match(r"apple-iphone(-|$)", sl):
+                    _indice.setdefault(sl[len("apple-"):], nombre)
+                # sin guiones: 'realme-gt-8-pro' vale para 'Realme GT8 Pro' (realme-gt8-pro)
+                _indice.setdefault("~" + sl.replace("-", ""), nombre)
         else:
             print(f"    ⚠️ No se pudo leer la carpeta imagenes/ (HTTP {r.status_code}); se prueba por nombre exacto.")
             _indice = None
