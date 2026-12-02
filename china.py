@@ -50,7 +50,8 @@ ID_AFILIADO_TRADINGSENZHEN = os.environ.get("AFF_TRADINGSENZHEN", "")
 ID_AFILIADO_MEDIAMARKT = os.environ.get("AFF_MEDIAMARKT", "")
 ID_AFILIADO_DHGATE = os.environ.get("AFF_DHGATE", "")
 ID_AFILIADO_AMAZON = os.environ.get("AFF_AMAZON", "")
-ID_AFILIADO_PHONE_HOUSE = os.environ.get("AFF_PHONEHOUSE", "")
+# Phone House ya no tiene afiliación: los enlaces van limpios (…/p), se ignore o no AFF_PHONEHOUSE
+ID_AFILIADO_PHONE_HOUSE = ""
 ID_AFILIADO_FNAC = os.environ.get("AFF_FNAC", "")
 ID_AFILIADO_GSHOPPER = os.environ.get("AFF_GSHOPPER", "")
 ID_AFILIADO_XIAOMI_STORE = os.environ.get("AFF_XIAOMI_STORE", "")

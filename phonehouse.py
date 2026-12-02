@@ -45,7 +45,7 @@ ALLOWED_LISTING_PATHS |= {'/moviles-y-telefonia', '/telefonia/telefonia-movil/sm
 EXPECTED_PATH = '/moviles-y-telefonia/moviles/todos-los-smartphones.html'
 
 # Afiliado (secret/env). Acepta "utm=..." o "?utm=..."
-AFF_RAW = os.environ.get("AFF_PHONEHOUSE", "").strip()
+AFF_RAW = ""  # Phone House ya no tiene afiliación: los enlaces van limpios (…/p), se ignore o no AFF_PHONEHOUSE
 if AFF_RAW and not AFF_RAW.startswith("?") and not AFF_RAW.startswith("&"):
     AFF_RAW = "?" + AFF_RAW
 
