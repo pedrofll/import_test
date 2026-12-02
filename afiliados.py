@@ -28,6 +28,40 @@ TIENDAS = {
     "aliexpress":      (("aliexpress.com", "aliexpress.us", "aliexpress.es"), "AFF_ALIEXPRESS", False),
 }
 
+_RE_ASIN = re.compile(r"/(?:dp|gp/product)/([A-Z0-9]{10})(?=/|$)", re.I)
+
+
+def amazon_es(*urls):
+    """Enlace limpio de Amazon España (https://www.amazon.es/dp/<ASIN>) a partir de cualquiera de las URLs dadas.
+    Al expandir desde fuera de España, Amazon redirige a amazon.com. Primero se busca un enlace amazon.es
+    (la propia URL o el 'ar_su' que guarda Amazon); si no hay, se usa el ASIN del enlace amazon.* que haya.
+    Devuelve '' si no es un producto concreto (p. ej. una búsqueda)."""
+    cands = []
+    for u in urls:
+        if not u:
+            continue
+        cands.append(u)
+        try:
+            for v in urllib.parse.parse_qs(urllib.parse.urlparse(u).query).get("ar_su", []):
+                cands.append(v)
+        except Exception:
+            pass
+    otros = []
+    for u in cands:
+        try:
+            pu = urllib.parse.urlparse(u)
+            host = pu.netloc.lower()
+            m = _RE_ASIN.search(pu.path)
+            if not m or "amazon." not in host:
+                continue
+            canon = f"https://www.amazon.es/dp/{m.group(1).upper()}"
+            if host.endswith("amazon.es"):
+                return canon
+            otros.append(canon)
+        except Exception:
+            continue
+    return otros[0] if otros else ""
+
 
 def tienda_de_url(url):
     host = urllib.parse.urlparse((url or "").strip()).netloc.lower()
