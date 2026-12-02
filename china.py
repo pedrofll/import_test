@@ -175,6 +175,9 @@ def procesar_afiliados_inteligente(url):
         return ""
     url_lower = url.lower()
     if "amazon" in url_lower or "amzn.to" in url_lower:
+        _es = afiliados.amazon_es(url)
+        if _es:
+            return _es
         if "?" in url:
             url = url.split("?")[0]
         return url
@@ -406,7 +409,9 @@ def limpiar_url_sin_afiliado(url, fuente):
             url_dest = url.split("https://www.mediamarkt.es/es")[1].split(".html")[0]
             url_dest = "https://www.mediamarkt.es/es" + url_dest + ".html"
 
-    elif fuente in ["PcComponentes", "Fnac", "Amazon", "Phone House", "DHGate", "Tradingshenzhen"]:
+    elif fuente == "Amazon":
+        url_dest = afiliados.amazon_es(url) or url.split("?")[0]
+    elif fuente in ["PcComponentes", "Fnac", "Phone House", "DHGate", "Tradingshenzhen"]:
         url_dest = url.split("?")[0]
 
     return url_dest
@@ -709,7 +714,7 @@ def obtener_productos_remotos():
                     print(f"⛔ NO IMPORTADO {nombre_movil_final}: el enlace sigue siendo de Chinabay (no se pudo resolver la tienda real ni poner nuestro afiliado) -> {enlace_de_compra_importado}", flush=True)
                     continue
                 if fuente_real == "Amazon":
-                    url_importada_sin_afiliado = url_oferta_sin_acortar.split('#')[0].split('?')[0]
+                    url_importada_sin_afiliado = afiliados.amazon_es(url_oferta_sin_acortar, url_final) or url_oferta_sin_acortar.split('#')[0].split('?')[0]
                 elif fuente_real.strip().lower() in ["phone house", "phonehouse"]:
                     url_importada_sin_afiliado = url_oferta_sin_acortar.split('#')[0].split('?')[0]
                 elif fuente_real == "Gshopper":

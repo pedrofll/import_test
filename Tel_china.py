@@ -171,6 +171,12 @@ def limpiar_url_segun_fuente(url_exp: str) -> str:
     url_exp = str(url_exp).strip().replace("&amp;", "&").replace("…", "...")
     url_limpia = url_exp
 
+    # Amazon: siempre amazon.es/dp/<ASIN> (al expandir desde fuera de España Amazon redirige a amazon.com)
+    if "amazon." in url_exp.lower():
+        _es = afiliados.amazon_es(url_exp)
+        if _es:
+            return _es
+
     # AliExpress: reconstruimos canonical
     if "aliexpress" in url_exp.lower():
         # a veces viene URL url-encoded dentro de otra
@@ -214,6 +220,9 @@ def unir_afiliado(url_base: str, aff: str) -> str:
     # si por error el afiliado es una URL completa
     if a.lower().startswith("http"):
         return a
+
+    if a[0] in "/#":   # trozo de ruta (p. ej. /ref=nosim?tag=...): se pega tal cual
+        return base + a
 
     tiene_q = "?" in base
     if a.startswith("?"):
