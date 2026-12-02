@@ -2,6 +2,7 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
 import afiliados
+from nombres import quitar_5g, clave_nombre
 import time
 import requests
 import urllib.parse
@@ -552,7 +553,7 @@ def _normalizar_nombre(raw):
     n = " ".join(pal)
     if re.match(r"^Xiaomi (Redmi|Poco)\b", n):
         n = n[len("Xiaomi "):]
-    return n
+    return quitar_5g(n)
 
 _TIENDAS_URL_LIMPIA = ("miravia.es", "carrefour.es", "powerplanetonline.com", "pccomponentes.com", "phonehouse.es",
                        "mi.com", "amazon.es", "elcorteingles.es", "mediamarkt.es")
@@ -996,7 +997,7 @@ def _gb(v):
 def _nombre_clave(n):
     n = (n or "").lower()
     n = re.sub(r"^xiaomi (?=redmi|poco)", "", n)
-    n = re.sub(r"\s+(5g|4g)$", "", n)
+    n = clave_nombre(n)
     return re.sub(r"[^a-z0-9]+", "", n)
 
 def _tienda_clave(f):
@@ -1047,7 +1048,7 @@ def sincronizar(remotos):
     for local in propios_en_wc:
         meta = {m['key']: str(m['value']) for m in local.get('meta_data', [])}
         
-        match_remoto = next((r for r in remotos if r['nombre'].lower() == local['name'].lower() and 
+        match_remoto = next((r for r in remotos if clave_nombre(r['nombre']) == clave_nombre(local['name']) and 
                              str(r['ram']).lower() == str(meta.get('memoria')).lower() and 
                              str(r['rom']).lower() == str(meta.get('capacidad')).lower() and 
                              str(r['fuente']).lower() == str(meta.get('fuente')).lower()), None)
@@ -1055,6 +1056,9 @@ def sincronizar(remotos):
         if match_remoto:
             cambios = []
             update_data = {"meta_data": []}
+            if str(local.get('name', '')) != match_remoto['nombre']:
+                cambios.append(f"nombre ({local.get('name')} -> {match_remoto['nombre']})")
+                update_data["name"] = match_remoto['nombre']
             _ic = match_remoto.get('imagen_carpeta')
             if _ic and meta.get('imagen_carpeta', '') != _ic:
                 cambios.append("foto (carpeta)")

@@ -1,5 +1,6 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
+from nombres import quitar_5g, clave_nombre
 import time
 import re
 import requests
@@ -84,7 +85,7 @@ def normalizar_url_clave(url):
 
 def construir_clave_combo(producto):
     return "combo::{nombre}|{memoria}|{capacidad}|{version}|{envio}".format(
-        nombre=(producto.get('nombre', '') or '').strip().lower(),
+        nombre=clave_nombre(producto.get('nombre', '')),
         memoria=(producto.get('memoria', '') or '').strip().lower(),
         capacidad=(producto.get('capacidad', '') or '').strip().lower(),
         version=(producto.get('version', '') or '').strip().lower(),
@@ -365,7 +366,7 @@ def obtener_datos_remotos():
 
                 titulo_completo = link_tag.get_text(" ", strip=True)
                 url_imp = link_tag['href']
-                nombre = titulo_completo.split(" - ")[0].strip()
+                nombre = quitar_5g(titulo_completo.split(" - ")[0].strip())
 
                 if any(k in nombre.upper() for k in ["TAB", "IPAD", "PAD"]):
                     continue
@@ -588,6 +589,12 @@ def sincronizar(remotos):
                     continue
 
                 p_acf = int(float(match['meta'].get('precio_actual', 0)))
+                if str(match.get('nombre', '')) != r['nombre']:
+                    try:
+                        wcapi.put(f"products/{match['id']}", {"name": r['nombre'], "meta_data": [{"key": "nombre_movil_final", "value": r['nombre']}]})
+                        print(f"   ✏️ RENOMBRADO: {match.get('nombre', '')} -> {r['nombre']}")
+                    except Exception as e:
+                        print(f"   ⚠️ No se pudo renombrar ID {match['id']}: {type(e).__name__}")
                 version_cambia = match['meta'].get('version', '') != r['version']
                 if r['precio_actual'] != p_acf or version_cambia:
                     cambio_str = f"{p_acf}€ -> {r['precio_actual']}€"
