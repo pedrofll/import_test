@@ -31,6 +31,12 @@ jobs:
         # Instalamos las librerías que usa tu script
         pip install requests beautifulsoup4 woocommerce lxml
 
+    - name: Instalar navegador (precio previo de AliExpress)
+      continue-on-error: true
+      run: |
+        pip install playwright
+        python -m playwright install --with-deps chromium
+
     - name: Comprobar claves de WooCommerce
 
       env:
