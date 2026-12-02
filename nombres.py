@@ -1,6 +1,6 @@
 """Normalización común de nombres de móviles.
 
-Regla: el "5G" no aparece en el nombre (hoy casi todos lo son); el "4G" sí se conserva.
+Regla: sin "Xiaomi" delante de Redmi/Poco; el "5G" no aparece en el nombre (hoy casi todos lo son); el "4G" sí se conserva.
 Se usa en todos los scrapers, tanto para el nombre que se publica como para comparar
 (duplicados / obsoletos), de modo que 'Redmi Note 17 Pro 5G' y 'Redmi Note 17 Pro' son lo mismo.
 """
@@ -23,6 +23,8 @@ def quitar_5g(nombre):
     t = _RE_5G.sub(" ", t)
     t = re.sub(r"\(\s*\)", "", t)
     limpio = re.sub(r"\s+", " ", t).strip(" -–·,")
+    # 'Xiaomi Redmi ...' / 'Xiaomi Poco ...' -> 'Redmi ...' / 'Poco ...'
+    limpio = re.sub(r"^xiaomi\s+(?=redmi\b|poco\b)", "", limpio, flags=re.I)
     if limpio and limpio != str(nombre or "").strip():
         _ORIGINALES[limpio] = str(nombre).strip()
     return limpio
