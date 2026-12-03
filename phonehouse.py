@@ -1279,6 +1279,30 @@ def obtener_imagen_categoria(cache_categorias, cat_id):
             return img.get("src") or ""
     return ""
 
+def obtener_imagen_categoria_id(cache_categorias, cat_id):
+    """ID del adjunto de la imagen de la categoría (0 si no tiene).
+    Usar el ID, y no la URL, evita que WooCommerce descargue una copia nueva del mismo archivo."""
+    if not cat_id:
+        return 0
+    for c in cache_categorias:
+        if c.get("id") == cat_id:
+            try:
+                return int((c.get("image") or {}).get("id") or 0)
+            except Exception:
+                return 0
+    return 0
+
+def imagenes_producto(cache_categorias, id_hijo, r, img_carpeta=""):
+    """Lista 'images' para WooCommerce: carpeta > imagen de la categoría (por ID) > imagen de la tienda (por URL)."""
+    if img_carpeta:
+        return [{"src": img_carpeta}]
+    _id = obtener_imagen_categoria_id(cache_categorias, id_hijo)
+    if _id:
+        return [{"id": _id}]
+    if r.get("img"):
+        return [{"src": r["img"]}]
+    return []
+
 def actualizar_imagen_categoria(cache_categorias, cat_id, img_src):
     if not cat_id or not img_src:
         return False
@@ -1337,7 +1361,7 @@ def sincronizar(remotos):
         for p in res:
             meta = {m["key"]: str(m.get("value", "")) for m in p.get("meta_data", [])}
             if "phonehouse.es" in meta.get("importado_de", "").lower():
-                locales.append({"id": p["id"], "nombre": p.get("name", ""), "meta": meta})
+                locales.append({"id": p["id"], "nombre": p.get("name", ""), "meta": meta, "tiene_foto": bool(p.get("images"))})
         if len(res) < 100:
             break
         page += 1
@@ -1392,14 +1416,26 @@ def sincronizar(remotos):
             if _img_carpeta:
                 img_final_producto = _img_carpeta
                 r["img"] = _img_carpeta
-                if match and str(match["meta"].get("imagen_producto", "")) != _img_carpeta:
+                if match and (str(match["meta"].get("imagen_producto", "")) != _img_carpeta or not match.get("tiene_foto")):
                     try:
                         wcapi.put(f"products/{match['id']}", {"images": [{"src": _img_carpeta}],
                                   "meta_data": [{"key": "imagen_producto", "value": _img_carpeta}]})
                         match["meta"]["imagen_producto"] = _img_carpeta
+                        match["tiene_foto"] = True
                         print(f'🖼️ FOTO PUESTA (carpeta) -> {r["nombre"]} (ID: {match["id"]})', flush=True)
                     except Exception as e:
                         print(f'⚠️ No se pudo poner la foto de carpeta a {r["nombre"]}: {e}', flush=True)
+
+            if match and not match.get("tiene_foto"):
+                _imgs_falta = imagenes_producto(cache_categorias, id_hijo, r, "")
+                if _imgs_falta:
+                    try:
+                        wcapi.put(f"products/{match['id']}", {"images": _imgs_falta})
+                        match["tiene_foto"] = True
+                        print(f'🖼️ FOTO PUESTA (faltaba) -> {r["nombre"]} (ID: {match["id"]})', flush=True)
+                        summary_actualizados.append({"nombre": r["nombre"], "id": match["id"], "cambios": ["foto (faltaba)"]})
+                    except Exception as e:
+                        print(f'⚠️ No se pudo poner la foto a {r["nombre"]}: {e}', flush=True)
 
             if match:
                 # comparar precios (actual y original)
@@ -1453,7 +1489,7 @@ def sincronizar(remotos):
                     "regular_price": str(r["precio_original"]),
                     "sale_price": str(r["precio_actual"]),
                     "categories": [{"id": id_padre}, {"id": id_hijo}] if id_hijo else ([{"id": id_padre}] if id_padre else []),
-                    "images": [{"src": img_final_producto}] if img_final_producto else [],
+                    "images": imagenes_producto(cache_categorias, id_hijo, r, _img_carpeta or ""),
                     "meta_data": [
                         {"key": "_odm_nombre_original", "value": nombre_original(r["nombre"])},
                         {"key": "nombre_movil_final", "value": r["nombre"]},
