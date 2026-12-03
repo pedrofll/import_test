@@ -388,6 +388,25 @@ def _imagen_phonehouse(nombre: str) -> str:
     return ""
 
 
+def _duplicado_por_enlace(existentes, url_sin_afiliado, memoria, capacidad):
+    """Producto de chinabay.es con el MISMO enlace de tienda y la misma variante.
+    Cada origen puede nombrar distinto el mismo artículo (p. ej. 'Redmi Note 14 Pro' y 'Redmi Note 14 Pro+'):
+    si el enlace es idéntico es la misma oferta y no se duplica."""
+    url = str(url_sin_afiliado or "").strip()
+    if not url:
+        return None
+    for prod in existentes or []:
+        m = {x.get("key"): x.get("value") for x in prod.get("meta_data", []) if isinstance(x, dict)}
+        if (
+            str(m.get("importado_de", "")).strip() == "https://chinabay.es"
+            and str(m.get("url_importada_sin_afiliado", "")).strip() == url
+            and str(m.get("memoria", "")).strip() == str(memoria).strip()
+            and str(m.get("capacidad", "")).strip() == str(capacidad).strip()
+        ):
+            return prod
+    return None
+
+
 def _imagen_chinabay(nombre: str) -> str:
     """Foto de la oferta del mismo modelo en chinabay.es (ficha /ofertas/smartphone/<modelo>/ o buscador)."""
     # Mismo acceso que usa china.py: la dirección sale del secreto SOURCE_URL_CHINABAY.
@@ -1065,6 +1084,13 @@ async def main():
 
         # limpiar afiliado original y reconstruir canonical si aplica
         url_importada_sin_afiliado = limpiar_url_segun_fuente(url_oferta_sin_acortar)
+
+        if producto_existente_match is None:
+            _dup_enl = _duplicado_por_enlace(check_exists, url_importada_sin_afiliado, memoria, capacidad)
+            if _dup_enl is not None:
+                print(f"⏭️ '{nombre}' ya existe desde chinabay.es con el mismo enlace como '{_dup_enl['name']}' (ID: {_dup_enl['id']}). No se duplica.")
+                summary_ignorados.append({"nombre": _dup_enl["name"], "id": _dup_enl["id"]})
+                continue
 
         # Precio original = "precio más bajo de los últimos 30 días antes del descuento" de la ficha de AliExpress
         # (solo al crear o cuando cambia el precio actual; si no se consigue, original = actual).
