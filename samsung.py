@@ -1750,7 +1750,7 @@ def cargar_locales_samsung():
             for p in res:
                 meta = {m["key"]: str(m.get("value", "")) for m in p.get("meta_data", [])}
                 if str(meta.get("importado_de", "")).strip().rstrip("/") == ID_IMPORTACION:
-                    locales.append({"id": p["id"], "nombre": p.get("name", ""), "meta": meta})
+                    locales.append({"id": p["id"], "nombre": p.get("name", ""), "meta": meta, "tiene_foto": bool(p.get("images"))})
             if len(res) < 100:
                 break
             page += 1
@@ -1896,6 +1896,10 @@ def sincronizar(remotos):
                 if img_final_producto and current_img_meta != str(img_final_producto):
                     cambios.append(f"imagen_producto: {current_img_meta or '-'} -> {img_final_producto}")
                     payload["meta_data"].append({"key": "imagen_producto", "value": img_final_producto})
+                    payload["images"] = [{"src": img_final_producto}]
+                elif img_final_producto and not match.get("tiene_foto"):
+                    # El meta ya coincide pero el producto no tiene foto destacada: se repone.
+                    cambios.append("foto (faltaba)")
                     payload["images"] = [{"src": img_final_producto}]
 
                 if cambios:
