@@ -1,8 +1,9 @@
 name: Import PhoneHouse
 
 on:
-  schedule:
-    - cron: "00 10 * * *"
+  # Programación desactivada: Phone House solo se ejecuta a mano.
+  # schedule:
+  #   - cron: "00 10 * * *"
   workflow_dispatch:
 
 permissions:
