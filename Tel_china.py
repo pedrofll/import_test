@@ -389,7 +389,7 @@ def _imagen_phonehouse(nombre: str) -> str:
 
 
 def _duplicado_por_enlace(existentes, url_sin_afiliado, memoria, capacidad):
-    """Producto de chinabay.es con el MISMO enlace de tienda y la misma variante.
+    """Producto de chinabay.es o de Telegram con el MISMO enlace de tienda y la misma variante.
     Cada origen puede nombrar distinto el mismo artículo (p. ej. 'Redmi Note 14 Pro' y 'Redmi Note 14 Pro+'):
     si el enlace es idéntico es la misma oferta y no se duplica."""
     url = str(url_sin_afiliado or "").strip()
@@ -398,7 +398,7 @@ def _duplicado_por_enlace(existentes, url_sin_afiliado, memoria, capacidad):
     for prod in existentes or []:
         m = {x.get("key"): x.get("value") for x in prod.get("meta_data", []) if isinstance(x, dict)}
         if (
-            str(m.get("importado_de", "")).strip() == "https://chinabay.es"
+            str(m.get("importado_de", "")).strip() in ("https://chinabay.es", "Telegram_Chinabay")
             and str(m.get("url_importada_sin_afiliado", "")).strip() == url
             and str(m.get("memoria", "")).strip() == str(memoria).strip()
             and str(m.get("capacidad", "")).strip() == str(capacidad).strip()
@@ -1088,7 +1088,7 @@ async def main():
         if producto_existente_match is None:
             _dup_enl = _duplicado_por_enlace(check_exists, url_importada_sin_afiliado, memoria, capacidad)
             if _dup_enl is not None:
-                print(f"⏭️ '{nombre}' ya existe desde chinabay.es con el mismo enlace como '{_dup_enl['name']}' (ID: {_dup_enl['id']}). No se duplica.")
+                print(f"⏭️ '{nombre}' ya existe con el mismo enlace como '{_dup_enl['name']}' (ID: {_dup_enl['id']}). No se duplica.")
                 summary_ignorados.append({"nombre": _dup_enl["name"], "id": _dup_enl["id"]})
                 continue
 
