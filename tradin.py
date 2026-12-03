@@ -154,6 +154,27 @@ def obtener_todas_las_categorias():
             break
     return categorias
 
+def imagen_categoria_id(cache_categorias, cat_id):
+    """ID del adjunto de la imagen de la categoría (0 si no tiene). Usar el ID evita descargar una copia nueva."""
+    for c in cache_categorias:
+        if c.get("id") == cat_id:
+            try:
+                return int((c.get("image") or {}).get("id") or 0)
+            except Exception:
+                return 0
+    return 0
+
+def imagenes_producto(cache_categorias, id_hijo, img_url, img_carpeta=""):
+    """Lista 'images' para WooCommerce: carpeta > imagen de la categoría (por ID) > URL de la tienda."""
+    if img_carpeta:
+        return [{"src": img_carpeta}]
+    _id = imagen_categoria_id(cache_categorias, id_hijo) if id_hijo else 0
+    if _id:
+        return [{"id": _id}]
+    if img_url:
+        return [{"src": img_url}]
+    return []
+
 def resolver_jerarquia(nombre_completo, cache_categorias):
     palabras = nombre_completo.split()
     nombre_padre = palabras[0]
@@ -501,7 +522,7 @@ def sincronizar(remotos):
         for p in res:
             meta = {m['key']: str(m['value']) for m in p.get('meta_data', [])}
             if "tradingshenzhen.com" in meta.get('importado_de', '').lower():
-                local = {"id": p['id'], "nombre": p['name'], "meta": meta}
+                local = {"id": p['id'], "nombre": p['name'], "meta": meta, "tiene_foto": bool(p.get('images'))}
                 locales.append(local)
 
                 producto_local = {
@@ -569,14 +590,25 @@ def sincronizar(remotos):
             _img_carpeta = url_imagen_carpeta(r['nombre'])
             if _img_carpeta:
                 r['img'] = _img_carpeta
-                if match and r['en_stock'] and str(match['meta'].get('imagen_producto', '')) != _img_carpeta:
+                if match and r['en_stock'] and (str(match['meta'].get('imagen_producto', '')) != _img_carpeta or not match.get('tiene_foto')):
                     try:
                         wcapi.put(f"products/{match['id']}", {"images": [{"src": _img_carpeta}],
                                   "meta_data": [{"key": "imagen_producto", "value": _img_carpeta}]})
                         match['meta']['imagen_producto'] = _img_carpeta
+                        match['tiene_foto'] = True
                         print(f"   🖼️ FOTO PUESTA (carpeta) -> {r['nombre']} (ID: {match['id']})")
                     except Exception as e:
                         print(f"   ⚠️ No se pudo poner la foto de carpeta: {e}")
+            if match and r['en_stock'] and not match.get('tiene_foto'):
+                try:
+                    _, _id_h = resolver_jerarquia(r['nombre'], cache_categorias)
+                    _imgs = imagenes_producto(cache_categorias, _id_h, r.get('img'), "")
+                    if _imgs:
+                        wcapi.put(f"products/{match['id']}", {"images": _imgs})
+                        match['tiene_foto'] = True
+                        print(f"   🖼️ FOTO PUESTA (faltaba) -> {r['nombre']} (ID: {match['id']})")
+                except Exception as e:
+                    print(f"   ⚠️ No se pudo poner la foto a {r['nombre']}: {e}")
             url_aff = f"{r['url_imp']}{ID_AFILIADO_TRADINGSENZHEN}"
             url_final = acortar_url(url_aff)
 
@@ -641,7 +673,7 @@ def sincronizar(remotos):
                     "regular_price": str(r['precio_regular']),
                     "sale_price": str(r['precio_actual']),
                     "categories": [{"id": id_p}, {"id": id_h}] if id_h else [{"id": id_p}] if id_p else [],
-                    "images": [{"src": r['img']}] if r['img'] else [],
+                    "images": imagenes_producto(cache_categorias, id_h, r['img'], _img_carpeta or ""),
                     "meta_data": [
                         {"key": "_odm_nombre_original", "value": nombre_original(r['nombre'])},
                         {"key": "nombre_movil_final", "value": r['nombre']},
