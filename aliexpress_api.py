@@ -84,27 +84,93 @@ def buscar(palabra: str, pagina: int = 1):
     return prods
 
 
-_RE_MEM_CAP = re.compile(r"(\d{1,2})\s*GB\s*(?:\+|/|,|\s)\s*(\d{2,4})\s*GB|(\d{1,2})\s*GB\s*RAM.*?(\d{2,4})\s*GB", re.I)
-_RUIDO = re.compile(r"\b(global version|versi[oó]n global|original|nuevo|new|smartphone|m[oó]vil|tel[eé]fono|celular|cellphone|"
-                    r"mobile phone|5g|4g|nfc|dual sim|android|official|oficial|free shipping|env[ií]o gratis)\b", re.I)
+from nombres import quitar_5g
+
+MARCAS = ("xiaomi", "redmi", "poco", "realme", "samsung", "honor", "oppo", "oneplus", "zte", "motorola", "moto",
+          "nothing", "vivo", "infinix", "tecno", "google", "pixel", "tcl", "nubia", "huawei")
+_RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|honor|oppo|oneplus|zte|nubia|motorola|moto|"
+                       r"nothing|vivo|infinix|tecno|google|tcl|huawei)(?![A-Za-z0-9])", re.I)
+_PARAR = {"versión", "version", "global", "europea", "europeo", "eu", "ue", "eea", "smartphone", "teléfono", "telefono",
+          "móvil", "movil", "celular", "inteligente", "con", "de", "del", "para", "original", "nuevo", "nueva", "oficial",
+          "memoria", "ram", "pantalla", "batería", "bateria", "cámara", "camara", "android", "dual", "sim", "nfc", "ia",
+          "estreno", "naranja", "negro", "blanco", "azul", "verde", "gris", "rosa", "plata", "dorado", "rojo", "morado",
+          "violeta", "teléfonos", "telefonos", "móviles", "moviles", "mundial", "snapdragon", "mediatek", "dimensity",
+          "exynos", "y", "con", "lte", "desbloqueado", "serie", "la", "el", "el", "unids", "uds"}
+_RE_UNIDAD = re.compile(r"^\d+([.,]\d+)?(mah|gb|tb|mp|hz|w|\"|''|”|pulgadas|k)?$", re.I)
+_RAMS = {3, 4, 6, 8, 12, 16, 18, 24}
+_ROMS = {64, 128, 256, 512, 1024}
+
+
+def titulo_modelo(t: str) -> str:
+    """Marca + modelo (hasta 5 palabras) a partir del título largo de AliExpress."""
+    m = _RE_MARCA.search(t or "")
+    if not m:
+        return ""
+    resto = t[m.start():]
+    toks = re.split(r"\s+", resto.strip())
+    out = []
+    for i, tk in enumerate(toks):
+        limpio = tk.strip(",;:|()[]")
+        if i > 0 and (not limpio or tk.endswith(("," , ";", ":")) and out and False):
+            break
+        base = limpio.lower()
+        if i > 0 and (base in _PARAR or not re.fullmatch(r"[A-Za-z0-9+]+", limpio)):
+            break
+        if i > 0 and _RE_UNIDAD.match(limpio) and not re.fullmatch(r"\d{1,3}[A-Za-z]?", limpio):
+            break
+        if i > 0 and re.fullmatch(r"\d+(gb|tb|mah|mp|hz|w)", base):
+            break
+        out.append(limpio)
+        if len(out) >= 6 or tk.endswith(","):
+            break
+    return " ".join(out)
+
+
+_ESPECIAL = {"oneplus": "OnePlus", "nubia": "Nubia", "zte": "ZTE", "gt": "GT"}
+
+
+def _titulo_caso(nombre: str) -> str:
+    pal = []
+    for w in nombre.split():
+        lw = w.lower()
+        if lw in _ESPECIAL:
+            pal.append(_ESPECIAL[lw])
+        elif re.fullmatch(r"[A-Za-z]{1,2}", w):
+            pal.append(w.upper())
+        elif re.search(r"\d", w) and re.search(r"[A-Za-z]", w):
+            letras = re.match(r"[A-Za-z]*", w).group(0)
+            if 0 < len(letras) <= 2 or not letras:
+                pal.append("".join(c.upper() if c.isalpha() else c for c in w))
+            else:
+                pal.append(w[:1].upper() + w[1:].lower())
+        else:
+            pal.append(w[:1].upper() + w[1:].lower())
+    return " ".join(pal)
+
+
+def memoria_capacidad(t: str):
+    """(RAM, ROM) en GB como enteros, o (None, None). Solo tamaños típicos; con varias variantes toma la primera pareja."""
+    t = re.sub(r"\s+", " ", t or "")
+    for m in re.finditer(r"(?<!\d)(\d{1,2})\s*(?:GB)?(?:\s*RAM)?\s*[+/ ,]\s*(\d{2,4})\s*(GB|TB)", t, flags=re.I):
+        ram, rom = int(m.group(1)), int(m.group(2)) * (1024 if m.group(3).upper() == "TB" else 1)
+        if ram in _RAMS and rom in _ROMS:
+            return ram, rom
+    for m in re.finditer(r"(\d{2,4})\s*GB\s*\+\s*(\d{1,2})\s*GB", t, flags=re.I):
+        rom, ram = int(m.group(1)), int(m.group(2))
+        if ram in _RAMS and rom in _ROMS:
+            return ram, rom
+    ram = next((int(x) for x in re.findall(r"(?<!\d)(\d{1,2})\s*GB\s*(?:RAM|de RAM|\+)", t, flags=re.I) if int(x) in _RAMS), None)
+    if ram is None:
+        ram = next((int(x) for x in re.findall(r"RAM[^\d]{0,12}(\d{1,2})\s*GB", t, flags=re.I) if int(x) in _RAMS), None)
+    rom = next((int(x) for x in re.findall(r"(?<!\d)(64|128|256|512|1024)\s*GB", t, flags=re.I)), None)
+    return (ram, rom) if ram and rom else (None, None)
 
 
 def limpiar_titulo(t: str):
-    """Devuelve (nombre, ram, capacidad) o (nombre, '', '') si no se pueden sacar."""
-    t = re.sub(r"\s+", " ", t or "").strip()
-    ram = cap = ""
-    m = _RE_MEM_CAP.search(t)
-    if m:
-        ram = m.group(1) or m.group(3)
-        cap = m.group(2) or m.group(4)
-    nombre = t
-    nombre = re.sub(r"\d{1,2}\s*GB\s*(?:RAM)?\s*[+/,]?\s*\d{2,4}\s*(?:GB|TB)?", " ", nombre, flags=re.I)
-    nombre = re.sub(r"\b\d{2,4}\s*GB\b", " ", nombre, flags=re.I)
-    nombre = _RUIDO.sub(" ", nombre)
-    nombre = re.sub(r"[|,;()\[\]{}\-–—+/]+", " ", nombre)
-    nombre = re.sub(r"\s+", " ", nombre).strip()
-    nombre = " ".join(nombre.split()[:5])
-    return nombre, ram, cap
+    """Devuelve (nombre, ram, capacidad) con el nombre ya normalizado (sin 5G, sin Xiaomi delante de Redmi/Poco)."""
+    ram, rom = memoria_capacidad(t)
+    nombre = quitar_5g(_titulo_caso(titulo_modelo(t)))
+    return nombre, ram, rom
 
 
 def main():
@@ -120,30 +186,58 @@ def main():
         time.sleep(0.4)
 
     print(f"\n📦 Productos distintos: {len(vistos)}\n")
-    validos = 0
+    descartes = {}
+    buenos = {}
     for pid, p in vistos.items():
+        def descarta(motivo):
+            descartes.setdefault(motivo, []).append((p.get("product_title") or "")[:70])
+        if (p.get("second_level_category_name") or "") != "Teléfonos móviles":
+            descarta("no es 'Teléfonos móviles' (piezas/accesorios)")
+            continue
+        titulo = p.get("product_title") or ""
+        if re.search(r"reacondicionad|renewed|refurbish|usado|segunda mano", titulo, flags=re.I):
+            descarta("reacondicionado/usado")
+            continue
         try:
             precio = float(p.get("target_sale_price") or 0)
             orig = float(p.get("target_original_price") or 0)
         except ValueError:
+            descarta("precio ilegible")
             continue
-        nombre, ram, cap = limpiar_titulo(p.get("product_title", ""))
-        motivos = []
         if not (PRECIO_MIN <= precio <= PRECIO_MAX):
-            motivos.append(f"precio {precio}")
+            descarta(f"precio fuera de rango")
+            continue
+        nombre, ram, cap = limpiar_titulo(titulo)
+        if not nombre or not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy)", nombre):
+            descarta("marca no reconocida")
+            continue
         if not ram or not cap:
-            motivos.append("sin RAM/capacidad")
-        estado = "✅" if not motivos else "❌ " + ", ".join(motivos)
-        if not motivos:
-            validos += 1
-        print("-" * 70)
-        print(f"{estado}  {p.get('product_title','')[:110]}")
-        print(f"   nombre: {nombre} | RAM {ram or '?'} | ROM {cap or '?'}")
-        print(f"   precio: {precio} € (antes {orig} €) | ventas: {p.get('lastest_volume')} | valoración: {p.get('evaluate_rate')}")
-        print(f"   categoría: {p.get('first_level_category_name')} / {p.get('second_level_category_name')} | tienda: {p.get('shop_name')}")
-        print(f"   enlace afiliado: {p.get('promotion_link')}")
-        print(f"   imagen: {p.get('product_main_image_url')}")
-    print(f"\n✅ Válidos tras filtros: {validos} de {len(vistos)}")
+            descarta("sin RAM/capacidad en el título")
+            continue
+        if orig < precio or orig > precio * 2.5:
+            orig = precio  # precio anterior incoherente: se publica sin descuento
+        clave = f"{nombre}_{cap}_{ram}"
+        if clave in buenos and buenos[clave]["precio"] <= precio:
+            descarta("duplicado más caro")
+            continue
+        buenos[clave] = {"nombre": nombre, "ram": ram, "cap": cap, "precio": precio, "orig": orig,
+                         "ventas": p.get("lastest_volume"), "valoracion": p.get("evaluate_rate"),
+                         "tienda": p.get("shop_name"), "titulo": titulo[:90],
+                         "enlace_largo": len(p.get("promotion_link") or ""), "imagen": p.get("product_main_image_url")}
+
+    print("=" * 70)
+    print(f"✅ LISTOS PARA IMPORTAR: {len(buenos)}")
+    for k, v in sorted(buenos.items()):
+        dto = round((1 - v["precio"] / v["orig"]) * 100) if v["orig"] > v["precio"] else 0
+        print(f"- {v['nombre']} | {v['ram']}GB/{v['cap']}GB | {v['precio']:.0f} € (antes {v['orig']:.0f} €, -{dto}%) | ventas {v['ventas']} | {v['tienda']}")
+        print(f"    título: {v['titulo']}")
+    print("=" * 70)
+    print("❌ DESCARTADOS:")
+    for motivo, lst in sorted(descartes.items(), key=lambda x: -len(x[1])):
+        print(f"- {motivo}: {len(lst)}")
+        if "sin RAM" in motivo or "marca" in motivo:
+            for t in lst[:60]:
+                print(f"    · {t}")
 
 
 if __name__ == "__main__":
