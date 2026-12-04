@@ -120,6 +120,8 @@ def titulo_modelo(t: str) -> str:
             break
         if i > 0 and re.fullmatch(r"\d+(gb|tb|mah|mp|hz|w)", base):
             break
+        if i > 0 and base in [x.lower() for x in out]:
+            break
         out.append(limpio)
         if len(out) >= 6 or tk.endswith(","):
             break
@@ -151,6 +153,8 @@ def _titulo_caso(nombre: str) -> str:
 def memoria_capacidad(t: str):
     """(RAM, ROM) en GB como enteros, o (None, None). Solo tamaños típicos; con varias variantes toma la primera pareja."""
     t = re.sub(r"\s+", " ", t or "")
+    t = re.sub(r"(\d{2,4})\s*/\s*(\d{2,4})\s*GB", r"\1GB/\2GB", t, flags=re.I)
+    t = re.sub(r"(\d{2,4})\s*/\s*(\d{2,4})\s*GB", r"\1GB/\2GB", t, flags=re.I)
     for m in re.finditer(r"(?<!\d)(\d{1,2})\s*(?:GB)?(?:\s*RAM)?\s*[+/ ,]\s*(\d{2,4})\s*(GB|TB)", t, flags=re.I):
         ram, rom = int(m.group(1)), int(m.group(2)) * (1024 if m.group(3).upper() == "TB" else 1)
         if ram in _RAMS and rom in _ROMS:
@@ -193,10 +197,14 @@ def sonda_detalle(vistos):
                 "target_currency": "EUR", "target_language": "ES", "tracking_id": TRACKING_ID}),
         ):
             st, js = llamar(metodo, extra)
-            txt = json.dumps(js, ensure_ascii=False)
             print(f"\n▶ {metodo} producto {pid} -> HTTP {st}")
-            print(txt[:1800])
-            time.sleep(0.4)
+            try:
+                prod = js["aliexpress_affiliate_productdetail_get_response"]["resp_result"]["result"]["products"]["product"][0]
+                print("   campos devueltos:", sorted(prod.keys()))
+                print("   título:", prod.get("product_title"))
+            except Exception:
+                print(json.dumps(js, ensure_ascii=False)[:400])
+            time.sleep(1.5)
 
 
 def main():
