@@ -27,8 +27,7 @@ TRACKING_ID = os.environ.get("ALI_TRACKING_ID", "").strip() or "marpe"
 # Categoría 509 = Teléfonos y telecomunicaciones.
 MARCAS = [
     "xiaomi", "redmi", "redmi note", "poco", "realme", "samsung galaxy", "honor", "oppo", "oneplus", "motorola",
-    "nothing phone", "zte", "nubia", "tecno", "infinix", "vivo", "iqoo", "google pixel", "huawei", "ulefone",
-    "doogee", "blackview", "cubot", "oukitel",
+    "nothing phone", "vivo", "iqoo", "google pixel", "huawei",
 ]
 # Franjas de precio en euros (mín, máx)
 FRANJAS = [(100, 150), (150, 220), (220, 300), (300, 420), (420, 600), (600, 900), (900, 1500), (1500, 2500)]
@@ -79,19 +78,14 @@ MODELOS += _n("motorola edge ", 40, 75) \
            + _p("moto g", (5, 15, 35, 55, 75, 85, 86, 96, 100, 105, 106)) \
            + ["motorola edge 40", "motorola edge 50", "motorola edge 60", "motorola edge 70", "moto e", "moto e14", "moto e15",
               "motorola razr", "motorola razr 40", "motorola razr 50", "motorola razr 60", "motorola razr 70", "motorola razr 80", "motorola thinkphone", "motorola moto g", "motorola edge", "motorola"]
-# --- Nothing / CMF ---
-MODELOS += ["nothing phone 1", "nothing phone 2", "nothing phone 2a", "nothing phone 3", "nothing phone 3a", "nothing phone 4a", "nothing phone 4", "nothing phone 5", "nothing phone 6", "nothing phone 5a", "nothing phone 6a", "cmf phone", "cmf phone 1", "cmf phone 2 pro"]
+# --- Nothing ---
+MODELOS += [x for x in ["nothing phone 1", "nothing phone 2", "nothing phone 2a", "nothing phone 3", "nothing phone 3a", "nothing phone 4a", "nothing phone 4", "nothing phone 5", "nothing phone 6", "nothing phone 5a", "nothing phone 6a"]]
 # --- Vivo / iQOO ---
 MODELOS += ["vivo y28", "vivo y36", "vivo y400", "vivo v40", "vivo v50", "vivo v60", "vivo v70", "vivo v80", "vivo x100", "vivo x200", "vivo x300", "vivo x400", "vivo x500",
             "vivo y", "vivo v", "vivo x", "vivo x fold", "vivo t", "iqoo neo", "iqoo z", "iqoo 13", "iqoo 15", "iqoo 16", "iqoo 17", "iqoo 18", "iqoo 20", "iqoo"]
-# --- Tecno / Infinix / ZTE / Nubia ---
-MODELOS += _n("tecno spark ", 20, 45)[::2] + ["tecno camon", "tecno pova", "tecno phantom", "tecno phantom x2", "tecno phantom v fold", "tecno pop", "tecno"] \
-           + _n("infinix hot ", 40, 65)[::2] + _n("infinix note ", 40, 65)[::2] + ["infinix zero", "infinix smart", "infinix gt", "infinix"] \
-           + ["zte blade", "zte axon", "zte nubia", "nubia z", "nubia redmagic", "redmagic", "nubia neo", "nubia flip", "nubia"]
 # --- Google / Huawei / otras ---
 MODELOS += _n("pixel ", 8, 15) + _n("huawei nova ", 11, 20) + _n("huawei mate ", 60, 80)[::10] \
-           + ["huawei pura 70", "huawei p60", "huawei pocket", "huawei", "asus rog phone", "asus zenfone", "sony xperia", "sony xperia 1", "nokia", "hmd", "fairphone",
-              "meizu", "tcl", "itel", "ulefone armor", "doogee", "blackview", "cubot", "oukitel", "umidigi", "oscal"]
+           + ["huawei pura 70", "huawei p60", "huawei pocket", "huawei"]
 # sin duplicados y manteniendo el orden
 MODELOS = list(dict.fromkeys(MODELOS))
 PAGINAS_MODELO = 1      # páginas por modelo (50 resultados; un modelo concreto no necesita más)
@@ -161,11 +155,8 @@ def buscar(palabra: str, pagina: int = 1, franja=None):
 
 from nombres import quitar_5g
 
-MARCAS = ("xiaomi", "redmi", "poco", "realme", "samsung", "honor", "oppo", "oneplus", "zte", "motorola", "moto",
-          "nothing", "vivo", "infinix", "tecno", "google", "pixel", "tcl", "nubia", "huawei")
-_RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|galaxy|honor|oppo|oneplus|zte|nubia|redmagic|motorola|moto|"
-                       r"nothing|cmf|vivo|iqoo|infinix|tecno|google|pixel|tcl|huawei|asus|rog|zenfone|sony|xperia|nokia|hmd|"
-                       r"fairphone|ulefone|doogee|blackview|cubot|oukitel|umidigi|oscal|meizu|itel)(?![A-Za-z0-9])", re.I)
+_RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|galaxy|honor|oppo|oneplus|motorola|moto|"
+                       r"nothing|vivo|iqoo|google|pixel|huawei)(?![A-Za-z0-9])", re.I)
 _PARAR = {"versión", "version", "global", "europea", "europeo", "eu", "ue", "eea", "smartphone", "teléfono", "telefono",
           "móvil", "movil", "celular", "inteligente", "con", "de", "del", "para", "original", "nuevo", "nueva", "oficial",
           "memoria", "ram", "pantalla", "batería", "bateria", "cámara", "camara", "android", "dual", "sim", "nfc", "ia",
@@ -194,7 +185,7 @@ def titulo_modelo(t: str) -> str:
             break
         if i > 0 and _RE_UNIDAD.match(limpio) and not re.fullmatch(r"\d{1,3}[A-Za-z]?", limpio):
             break
-        if i > 0 and re.fullmatch(r"\d+(gb|tb|mah|mp|hz|w)", base):
+        if i > 0 and re.search(r"\d(gb|tb|mah|mp|hz)", base):
             break
         if i > 0 and base in [x.lower() for x in out]:
             break
