@@ -82,7 +82,8 @@ def _unir_aff(url, aff):
     return url + ("&" if "?" in url else "?") + a
 
 ID_AFILIADO_MEDIAMARKT = os.environ.get("AFF_MEDIAMARKT", "")
-ID_AFILIADO_AMAZON = os.environ.get("AFF_AMAZON", "")
+# Tag de Amazon apagado hasta que Amazon apruebe la cuenta: se activa con la variable de GitHub AMAZON_TAG_ACTIVO=1
+ID_AFILIADO_AMAZON = os.environ.get("AFF_AMAZON", "") if os.environ.get("AMAZON_TAG_ACTIVO", "").strip() == "1" else ""
 ID_AFILIADO_FNAC = os.environ.get("AFF_FNAC", "")
 ID_AFILIADO_XIAOMI_STORE = os.environ.get("AFF_XIAOMI_STORE", "")
 ID_AFILIADO_ELCORTEINGLES = os.environ.get("AFF_ELCORTEINGLES", "")

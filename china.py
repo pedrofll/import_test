@@ -49,7 +49,8 @@ def _unir_aff(url, aff):
 ID_AFILIADO_TRADINGSENZHEN = os.environ.get("AFF_TRADINGSENZHEN", "")
 ID_AFILIADO_MEDIAMARKT = os.environ.get("AFF_MEDIAMARKT", "")
 ID_AFILIADO_DHGATE = os.environ.get("AFF_DHGATE", "")
-ID_AFILIADO_AMAZON = os.environ.get("AFF_AMAZON", "")
+# Tag de Amazon apagado hasta que Amazon apruebe la cuenta: se activa con la variable de GitHub AMAZON_TAG_ACTIVO=1
+ID_AFILIADO_AMAZON = os.environ.get("AFF_AMAZON", "") if os.environ.get("AMAZON_TAG_ACTIVO", "").strip() == "1" else ""
 # Phone House ya no tiene afiliación: los enlaces van limpios (…/p), se ignore o no AFF_PHONEHOUSE
 ID_AFILIADO_PHONE_HOUSE = ""
 ID_AFILIADO_FNAC = os.environ.get("AFF_FNAC", "")

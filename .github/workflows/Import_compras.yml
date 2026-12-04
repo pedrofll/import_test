@@ -64,6 +64,7 @@ jobs:
           AFF_ALIEXPRESS: ${{ secrets.AFF_ALIEXPRESS }}
           AFF_MEDIAMARKT: ${{ secrets.AFF_MEDIAMARKT }}
           AFF_AMAZON: ${{ secrets.AFF_AMAZON }}
+          AMAZON_TAG_ACTIVO: ${{ vars.AMAZON_TAG_ACTIVO }}
           AFF_FNAC: ${{ secrets.AFF_FNAC }}
           AFF_XIAOMI_STORE: ${{ secrets.AFF_XIAOMI_STORE }}
           AFF_ELCORTEINGLES: ${{ secrets.AFF_ELCORTEINGLES }}

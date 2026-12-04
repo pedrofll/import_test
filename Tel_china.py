@@ -32,7 +32,8 @@ wcapi = API(
 #   AFF_ALIEXPRESS="dp=XXXX&aff_fcid=...&aff_fsk=...&aff_platform=...&sk=...&aff_trace_key=..."
 #   AFF_AMAZON="tag=tu-tag-21"
 AFF_ALIEXPRESS = os.getenv("AFF_ALIEXPRESS", "").strip()
-AFF_AMAZON = os.getenv("AFF_AMAZON", "").strip()
+# Tag de Amazon apagado hasta que Amazon apruebe la cuenta: se activa con la variable de GitHub AMAZON_TAG_ACTIVO=1
+AFF_AMAZON = os.getenv("AFF_AMAZON", "").strip() if os.environ.get("AMAZON_TAG_ACTIVO", "").strip() == "1" else ""
 AFF_FNAC = os.getenv("AFF_FNAC", "").strip()
 AFF_MEDIAMARKT = os.getenv("AFF_MEDIAMARKT", "").strip()
 AFF_POWERPLANET = ""  # Powerplanet no tiene afiliación: enlace limpio, se ignore o no el secreto
