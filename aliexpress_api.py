@@ -174,6 +174,10 @@ def titulo_modelo(t: str) -> str:
     if not m:
         return ""
     resto = t[m.start():]
+    # "Realme-smartphone GT7 Pro" -> "Realme GT7 Pro"
+    resto = re.sub(r"^([A-Za-z]+)-(?:smartphone|phone|movil|móvil)\b", r"\1", resto, flags=re.I)
+    # se corta en la primera cifra de memoria: "12 GB 512", "4+256 GB", "8GB"
+    resto = re.split(r"(?<![A-Za-z0-9])\d{1,4}\s*(?:\+\s*\d{1,4}\s*)?(?:GB|TB)\b", resto, maxsplit=1, flags=re.I)[0]
     toks = re.split(r"\s+", resto.strip())
     out = []
     for i, tk in enumerate(toks):
@@ -188,6 +192,9 @@ def titulo_modelo(t: str) -> str:
         if i > 0 and re.search(r"\d(gb|tb|mah|mp|hz)", base):
             break
         if i > 0 and base in [x.lower() for x in out]:
+            break
+        # códigos de modelo de Samsung (S938B, A556B...) no forman parte del nombre comercial
+        if i >= 2 and re.fullmatch(r"[A-Z]\d{3}[A-Z]{1,2}", limpio):
             break
         out.append(limpio)
         if len(out) >= 6 or tk.endswith(","):
@@ -241,6 +248,8 @@ def limpiar_titulo(t: str):
     """Devuelve (nombre, ram, capacidad) con el nombre ya normalizado (sin 5G, sin Xiaomi delante de Redmi/Poco)."""
     ram, rom = memoria_capacidad(t)
     nombre = quitar_5g(_titulo_caso(titulo_modelo(t)))
+    nombre = re.sub(r"\bPro Plus\b", "Pro+", nombre, flags=re.I)   # una sola forma: "Pro+"
+    nombre = re.sub(r"\bGT(\d)", r"GT \1", nombre)                 # "GT7 Pro" -> "GT 7 Pro"
     return nombre, ram, rom
 
 
@@ -339,6 +348,9 @@ def main():
         nombre, ram, cap = limpiar_titulo(titulo)
         if not nombre or not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy)", nombre):
             descarta("marca no reconocida")
+            continue
+        if len(nombre.split()) < 2:
+            descarta("marca sin modelo")
             continue
         if not ram or not cap:
             descarta("sin RAM/capacidad en el título")
