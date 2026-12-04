@@ -173,6 +173,32 @@ def limpiar_titulo(t: str):
     return nombre, ram, rom
 
 
+def sonda_detalle(vistos):
+    """Prueba (solo diagnóstico): ¿qué devuelven el detalle y las variantes (SKU) de un producto sin RAM en el título?"""
+    import json
+    cand = []
+    for pid, p in vistos.items():
+        if (p.get("second_level_category_name") or "") == "Teléfonos móviles":
+            if not all(limpiar_titulo(p.get("product_title") or "")[1:]):
+                cand.append(pid)
+        if len(cand) >= 3:
+            break
+    print("\n" + "=" * 70)
+    print(f"🧪 SONDA de detalle/variantes con {len(cand)} productos sin RAM en el título")
+    for pid in cand:
+        for metodo, extra in (
+            ("aliexpress.affiliate.productdetail.get", {"product_ids": pid, "tracking_id": TRACKING_ID,
+                "target_currency": "EUR", "target_language": "ES", "country": "ES"}),
+            ("aliexpress.affiliate.product.sku.detail.get", {"product_id": pid, "ship_to_country": "ES",
+                "target_currency": "EUR", "target_language": "ES", "tracking_id": TRACKING_ID}),
+        ):
+            st, js = llamar(metodo, extra)
+            txt = json.dumps(js, ensure_ascii=False)
+            print(f"\n▶ {metodo} producto {pid} -> HTTP {st}")
+            print(txt[:1800])
+            time.sleep(0.4)
+
+
 def main():
     if not APP_KEY or not APP_SECRET:
         print("❌ Faltan ALI_APP_KEY / ALI_APP_SECRET")
@@ -186,6 +212,7 @@ def main():
         time.sleep(0.4)
 
     print(f"\n📦 Productos distintos: {len(vistos)}\n")
+    sonda_detalle(vistos)
     descartes = {}
     buenos = {}
     for pid, p in vistos.items():
