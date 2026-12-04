@@ -708,6 +708,7 @@ def _limpiar_enlace_tienda(url, fuente):
 MAX_OFERTAS_POR_VARIANTE = 5
 OBSOLETO_TRAS_AUSENCIAS = 2   # ejecuciones seguidas sin aparecer antes de retirar una oferta (1 = retirar a la primera)
 _CLAVES_SOSPECHOSAS = set()   # ofertas que hoy vienen con un precio absurdo: si ya estaban en la web, se retiran a la primera
+_REFS_SOSPECHOSAS = {}   # 'nombre|ram|rom' -> precio anterior (tachado) de una tarjeta rechazada por precio absurdo; sirve de referencia al leer la ficha
 _FICHAS_FALLIDAS = set()   # modelos cuya ficha no se pudo leer hoy: no se retiran sus productos como obsoletos
 _RE_EXCLUIDO_FICHA = re.compile(r"\bdreame\b", re.I)
 _FUENTES_ES_6 = ["MediaMarkt", "AliExpress Plaza", "PcComponentes", "Fnac", "Amazon", "Phone House"]
@@ -930,6 +931,9 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
                     break
                 fuente = o["fuente"]
                 clave = f"{nombre}|{ram}|{rom}|{fuente}".lower()
+                if clave in _CLAVES_SOSPECHOSAS:
+                    print(f"   ⏭️ {nombre} ({fuente}): el listado ya la rechazó por precio sospechoso. No se importa desde la ficha.", flush=True)
+                    continue
                 if clave in usadas:
                     try:
                         mas_barata = o["p_act"] < float(productos_por_clave[clave]["p_act"]) - 0.5
@@ -944,6 +948,9 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
                     mediana_otros = _mediana(otros)
                     if frente is None or mediana_otros > frente:
                         frente = mediana_otros
+                ref_rechazada = _REFS_SOSPECHOSAS.get(f"{nombre}|{ram}|{rom}".lower(), 0.0)
+                if ref_rechazada and (frente is None or ref_rechazada > frente):
+                    frente = ref_rechazada
                 if frente and o["p_act"] < 0.35 * frente:
                     print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({o['p_act']} frente a {_fmt_precio(frente)} en las demás tiendas). No se importa.", flush=True)
                     _CLAVES_SOSPECHOSAS.add(clave)
@@ -1199,6 +1206,8 @@ def obtener_datos_remotos():
                         if float(p_reg) > 0 and float(p_act) < 0.35 * float(p_reg):
                             print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({p_act} frente a {p_reg}). No se importa.", flush=True)
                             _CLAVES_SOSPECHOSAS.add(f"{nombre}|{ram}|{rom}|{fuente}".lower())
+                            _kref = f"{nombre}|{ram}|{rom}".lower()
+                            _REFS_SOSPECHOSAS[_kref] = max(_REFS_SOSPECHOSAS.get(_kref, 0.0), float(p_reg))
                             motivos["precio sospechoso"] = motivos.get("precio sospechoso", 0) + 1
                             continue
                     except ValueError:
