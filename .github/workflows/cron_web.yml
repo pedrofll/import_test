@@ -1,0 +1,31 @@
+name: Cron de la web
+
+# WordPress tiene el cron desactivado (DISABLE_WP_CRON) y los envíos a Telegram y Facebook salen de su cola.
+# Este flujo lo despierta cada pocos minutos. En un repositorio público las Actions son gratuitas.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 'cron-web'
+  cancel-in-progress: false
+
+jobs:
+  despertar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Lanzar wp-cron cada 20 segundos durante unos 4 minutos
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+        run: |
+          base="${WP_URL%/}"
+          if [ -z "$base" ]; then echo "Falta el secreto WP_URL"; exit 1; fi
+          for i in $(seq 1 12); do
+            curl -s -o /dev/null -m 40 -w "%{http_code}\n" "$base/wp-cron.php?doing_wp_cron=$(date +%s)" || true
+            sleep 20
+          done
