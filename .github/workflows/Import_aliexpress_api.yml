@@ -1,0 +1,34 @@
+name: AliExpress API (prueba)
+
+on:
+  # Solo a mano. Fase de prueba: consulta la API y muestra resultados, no publica nada.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "aliexpress-api"
+  cancel-in-progress: true
+
+jobs:
+  consultar:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar código
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Instalar librerías
+        run: pip install requests
+
+      - name: Consultar API de afiliados de AliExpress
+        env:
+          ALI_APP_KEY: ${{ secrets.ALI_APP_KEY }}
+          ALI_APP_SECRET: ${{ secrets.ALI_APP_SECRET }}
+          ALI_TRACKING_ID: ${{ secrets.ALI_TRACKING_ID }}
+        run: python -u aliexpress_api.py
