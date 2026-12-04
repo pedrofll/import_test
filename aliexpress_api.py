@@ -21,15 +21,23 @@ TRACKING_ID = os.environ.get("ALI_TRACKING_ID", "").strip() or "marpe"
 # Búsquedas (palabras clave). Categoría 509 = Teléfonos y telecomunicaciones.
 BUSQUEDAS = [
     "smartphone global version 5G",
-    "xiaomi redmi note",
-    "poco x",
-    "realme",
-    "samsung galaxy",
-    "honor",
-    "oppo",
-    "motorola",
+    # Xiaomi
+    "xiaomi", "xiaomi 17", "redmi", "redmi note", "redmi note 15", "redmi note 14",
+    # Poco
+    "poco", "poco x", "poco f", "poco m", "poco c",
+    # Realme
+    "realme", "realme 16", "realme gt", "realme c", "realme note",
+    # Samsung
+    "samsung galaxy", "samsung galaxy a", "samsung galaxy s", "samsung galaxy m",
+    # Honor
+    "honor", "honor magic", "honor 400", "honor x",
+    # Oppo / OnePlus
+    "oppo", "oppo reno", "oppo find", "oppo a", "oneplus", "oneplus nord",
+    # Otras
+    "motorola", "motorola edge", "moto g", "nothing phone", "zte nubia", "tecno", "infinix", "vivo", "google pixel",
 ]
-POR_PAGINA = 20
+PAGINAS = 2             # páginas por búsqueda
+POR_PAGINA = 50
 PRECIO_MIN = 80.0       # mismo suelo que compras.py para móviles
 PRECIO_MAX = 2500.0
 CAMPOS = ("product_id,product_title,product_main_image_url,target_sale_price,target_original_price,"
@@ -213,14 +221,20 @@ def main():
         sys.exit(1)
     vistos = {}
     for palabra in BUSQUEDAS:
-        prods = buscar(palabra)
-        print(f"🔎 '{palabra}': {len(prods)} resultados", flush=True)
-        for p in prods:
-            vistos.setdefault(str(p.get("product_id")), p)
-        time.sleep(0.4)
+        total = nuevos = 0
+        for pag in range(1, PAGINAS + 1):
+            prods = buscar(palabra, pag)
+            total += len(prods)
+            for p in prods:
+                if str(p.get("product_id")) not in vistos:
+                    nuevos += 1
+                    vistos[str(p.get("product_id"))] = p
+            time.sleep(0.3)
+            if len(prods) < POR_PAGINA:
+                break
+        print(f"🔎 '{palabra}': {total} resultados, {nuevos} nuevos", flush=True)
 
     print(f"\n📦 Productos distintos: {len(vistos)}\n")
-    sonda_detalle(vistos)
     descartes = {}
     buenos = {}
     for pid, p in vistos.items():
