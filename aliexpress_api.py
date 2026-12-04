@@ -283,6 +283,12 @@ def sonda_detalle(vistos):
             time.sleep(1.5)
 
 
+def _ficha(p):
+    """Enlace directo a la ficha del producto (sin afiliado), a partir del id."""
+    pid = str(p.get("product_id") or "").strip()
+    return f"https://es.aliexpress.com/item/{pid}.html" if pid else ""
+
+
 def main():
     if not APP_KEY or not APP_SECRET:
         print("❌ Faltan ALI_APP_KEY / ALI_APP_SECRET")
@@ -322,7 +328,7 @@ def main():
     buenos = {}
     for pid, p in vistos.items():
         def descarta(motivo):
-            descartes.setdefault(motivo, []).append(((p.get("product_title") or "")[:70], p.get("promotion_link") or p.get("product_detail_url") or ""))
+            descartes.setdefault(motivo, []).append(((p.get("product_title") or "")[:70], _ficha(p), p.get("promotion_link") or ""))
         if (p.get("second_level_category_name") or "") != "Teléfonos móviles":
             descarta("no es 'Teléfonos móviles' (piezas/accesorios)")
             continue
@@ -355,7 +361,7 @@ def main():
         buenos[clave] = {"nombre": nombre, "ram": ram, "cap": cap, "precio": precio, "orig": orig,
                          "ventas": p.get("lastest_volume"), "valoracion": p.get("evaluate_rate"),
                          "tienda": p.get("shop_name"), "titulo": titulo[:90],
-                         "enlace": p.get("promotion_link") or "", "url": (p.get("product_detail_url") or "").split("?")[0],
+                         "enlace": p.get("promotion_link") or "", "url": _ficha(p),
                          "imagen": p.get("product_main_image_url")}
 
     print("=" * 70)
@@ -372,9 +378,10 @@ def main():
     for motivo, lst in sorted(descartes.items(), key=lambda x: -len(x[1])):
         print(f"- {motivo}: {len(lst)}")
         if "sin RAM" in motivo or "marca" in motivo:
-            for t, enlace in lst[:80]:
+            for t, ficha, enlace in lst[:120]:
                 print(f"    · {t}")
-                print(f"        {enlace}")
+                print(f"        ficha: {ficha}")
+                print(f"        afiliado: {enlace}")
 
 
 if __name__ == "__main__":
