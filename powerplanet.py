@@ -380,6 +380,8 @@ def build_affiliate_url(url: str, affiliate_query: str) -> str:
 
 
 def shorten_isgd(sess: requests.Session, url: str, timeout: int = 15, retries: int = 5) -> str:
+    if str(url).lower().startswith(("https://www.amazon.", "https://amazon.", "http://www.amazon.", "http://amazon.")):
+        return url     # Amazon no admite acortadores de terceros: enlace directo con el tag
     """Acorta con is.gd (format=simple). Si falla, devuelve la URL larga."""
     endpoint = "https://is.gd/create.php"
     for attempt in range(1, retries + 1):

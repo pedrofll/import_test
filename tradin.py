@@ -64,6 +64,8 @@ summary_creados, summary_eliminados, summary_actualizados = [], [], []
 summary_ignorados, summary_sin_stock_nuevos, summary_fallidos = [], [], []
 
 def acortar_url(url_larga):
+    if str(url_larga).lower().startswith(("https://www.amazon.", "https://amazon.", "http://www.amazon.", "http://amazon.")):
+        return url_larga     # Amazon no admite acortadores de terceros: enlace directo con el tag
     try:
         url_encoded = urllib.parse.quote(url_larga)
         r = requests.get(f"https://is.gd/create.php?format=simple&url={url_encoded}", timeout=10)

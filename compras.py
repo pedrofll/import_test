@@ -175,6 +175,8 @@ def extraer_items_next_data(html: str):
         return []
 
 def acortar_url(url):
+    if str(url).lower().startswith(("https://www.amazon.", "https://amazon.", "http://www.amazon.", "http://amazon.")):
+        return url     # Amazon no admite acortadores de terceros: enlace directo con el tag
                               
                                                                                                    
 
@@ -1638,6 +1640,10 @@ def sincronizar(remotos):
                     _enl = True
             # Enlace de compra guardado sin acortar (o roto): se vuelve a escribir el acortado correcto
             _of_nuevo = str(match_remoto.get('url_oferta') or "")
+            if (not _enl and _of_nuevo.startswith("https://www.amazon.")
+                    and str(meta.get('url_oferta', '')) != _of_nuevo):
+                cambios.append("enlace de compra (Amazon directo, sin acortador)")
+                _enl = True
             if (not _enl and _of_nuevo.startswith("https://is.gd/")
                     and str(meta.get('url_oferta', '')) != _of_nuevo
                     and not str(meta.get('url_oferta', '')).startswith("https://is.gd/")):
