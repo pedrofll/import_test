@@ -27,7 +27,7 @@ TRACKING_ID = os.environ.get("ALI_TRACKING_ID", "").strip() or "marpe"
 # Categoría 509 = Teléfonos y telecomunicaciones.
 MARCAS = [
     "xiaomi", "redmi", "redmi note", "poco", "realme", "samsung galaxy", "honor", "oppo", "oneplus", "motorola",
-    "nothing phone", "zte", "nubia", "vivo", "iqoo", "google pixel", "huawei",
+    "nothing phone", "vivo", "iqoo", "google pixel", "huawei",
 ]
 # Franjas de precio en euros (mín, máx)
 FRANJAS = [(100, 150), (150, 220), (220, 300), (300, 420), (420, 600), (600, 900), (900, 1500), (1500, 2500)]
@@ -83,8 +83,6 @@ MODELOS += [x for x in ["nothing phone 1", "nothing phone 2", "nothing phone 2a"
 # --- Vivo / iQOO ---
 MODELOS += ["vivo y28", "vivo y36", "vivo y400", "vivo v40", "vivo v50", "vivo v60", "vivo v70", "vivo v80", "vivo x100", "vivo x200", "vivo x300", "vivo x400", "vivo x500",
             "vivo y", "vivo v", "vivo x", "vivo x fold", "vivo t", "iqoo neo", "iqoo z", "iqoo 13", "iqoo 15", "iqoo 16", "iqoo 17", "iqoo 18", "iqoo 20", "iqoo"]
-# --- ZTE / Nubia ---
-MODELOS += ["zte blade", "zte axon", "zte nubia", "nubia z", "nubia redmagic", "redmagic", "nubia neo", "nubia flip", "nubia"]
 # --- Google / Huawei / otras ---
 MODELOS += _n("pixel ", 8, 15) + _n("huawei nova ", 11, 20) + _n("huawei mate ", 60, 80)[::10] \
            + ["huawei pura 70", "huawei p60", "huawei pocket", "huawei"]
@@ -157,7 +155,7 @@ def buscar(palabra: str, pagina: int = 1, franja=None):
 
 from nombres import quitar_5g
 
-_RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|galaxy|honor|oppo|oneplus|zte|nubia|redmagic|motorola|moto|"
+_RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|galaxy|honor|oppo|oneplus|motorola|moto|"
                        r"nothing|vivo|iqoo|google|pixel|huawei)(?![A-Za-z0-9])", re.I)
 _PARAR = {"versión", "version", "global", "europea", "europeo", "eu", "ue", "eea", "smartphone", "teléfono", "telefono",
           "móvil", "movil", "celular", "inteligente", "con", "de", "del", "para", "original", "nuevo", "nueva", "oficial",
