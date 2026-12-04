@@ -739,6 +739,40 @@ def _canon_fuente(f):
     f = re.sub(r"\s+", " ", (f or "")).strip()
     return _FUENTE_CANON.get(f.lower(), f)
 
+# --- Filtros de ofertas que no son el móvil (precio imposible o enlace de otro producto) ---
+PRECIO_MIN_MOVIL = 80.0       # ningún móvil nuevo de la web cuesta menos
+PRECIO_MIN_IPHONE = 150.0     # ni un iPhone
+_RE_SLUG_VALIDO = re.compile(r"[a-z]{3,}(?:-[a-z0-9]+){2,}")
+
+def _precio_imposible(nombre, precio):
+    """True si el precio es absurdo para un móvil (accesorios, juegos o errores de la tienda)."""
+    try:
+        v = float(str(precio).replace(",", "."))
+    except (TypeError, ValueError):
+        return False
+    minimo = PRECIO_MIN_IPHONE if "iphone" in (nombre or "").lower() else PRECIO_MIN_MOVIL
+    return 0 < v < minimo
+
+def _enlace_de_otro_producto(nombre, url):
+    """True si la URL tiene un nombre legible (pccomponentes, fnac, carrefour...) y no contiene ni la mitad
+    de las palabras del modelo: p. ej. 'pokemon-escudo-nintendo-switch' para un iPhone 13.
+    Las URL opacas (amazon /dp/, miravia /p/, awin) no se pueden juzgar y se dejan pasar."""
+    try:
+        ruta = urllib.parse.unquote(urllib.parse.urlparse(url).path).lower()
+    except Exception:
+        return False
+    ruta = re.sub(r"[^a-z0-9/]+", "-", ruta.replace("é", "e").replace("á", "a").replace("í", "i").replace("ó", "o").replace("ú", "u"))
+    slug = max(ruta.split("/"), key=len, default="").strip("-")
+    if not _RE_SLUG_VALIDO.fullmatch(slug):
+        return False
+    palabras = [w for w in re.split(r"[^a-z0-9]+", (nombre or "").lower()) if w and w not in ("5g", "4g")]
+    if not palabras:
+        return False
+    if "".join(palabras) in slug.replace("-", ""):
+        return False             # 'vivo x300 fe' <-> 'vivo-x300fe-...': mismo modelo escrito pegado
+    en_slug = sum(1 for w in palabras if w in slug.split("-"))
+    return en_slug < max(1, (len(palabras) + 1) // 2)
+
 def _mediana(xs):
     xs = sorted(xs)
     n = len(xs)
@@ -951,6 +985,10 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
                 ref_rechazada = _REFS_SOSPECHOSAS.get(f"{nombre}|{ram}|{rom}".lower(), 0.0)
                 if ref_rechazada and (frente is None or ref_rechazada > frente):
                     frente = ref_rechazada
+                if _precio_imposible(nombre, o["p_act"]):
+                    print(f"   ⏭️ {nombre} ({fuente}): precio imposible para un móvil ({o['p_act']} €). No se importa.", flush=True)
+                    _CLAVES_SOSPECHOSAS.add(clave)
+                    continue
                 if frente and o["p_act"] < 0.35 * frente:
                     print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({o['p_act']} frente a {_fmt_precio(frente)} en las demás tiendas). No se importa.", flush=True)
                     _CLAVES_SOSPECHOSAS.add(clave)
@@ -960,6 +998,10 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
                     print(f"   ⏭️ {nombre} ({fuente}): enlace que no lleva a la ficha del móvil. No se importa.", flush=True)
                     continue
                 url_exp, sin_afil, con_afil, url_oferta = enl
+                if _enlace_de_otro_producto(nombre, sin_afil):
+                    print(f"   ⏭️ {nombre} ({fuente}): el enlace es de otro producto ({sin_afil}). No se importa.", flush=True)
+                    _CLAVES_SOSPECHOSAS.add(clave)
+                    continue
                 if _variante_distinta_en_url(sin_afil, ram, rom):
                     print(f"   ⏭️ {nombre} {ram}/{rom} ({fuente}): el enlace es de otra variante de memoria. No se importa.", flush=True)
                     _CLAVES_SOSPECHOSAS.add(clave)
@@ -1243,6 +1285,11 @@ def obtener_datos_remotos():
                     if not re.fullmatch(r"[A-Za-z0-9_-]{3,20}", cup or ""):
                         cup = "OFERTA PROMO"
 
+                    if _precio_imposible(nombre, p_act):
+                        print(f"   ⏭️ {nombre} ({fuente}): precio imposible para un móvil ({p_act} €). No se importa.", flush=True)
+                        _CLAVES_SOSPECHOSAS.add(f"{nombre}|{ram}|{rom}|{fuente}".lower())
+                        motivos["precio sospechoso"] = motivos.get("precio sospechoso", 0) + 1
+                        continue
                     try:
                         if float(p_reg) > 0 and float(p_act) < 0.35 * float(p_reg):
                             print(f"   ⏭️ {nombre} ({fuente}): precio sospechoso ({p_act} frente a {p_reg}). No se importa.", flush=True)
