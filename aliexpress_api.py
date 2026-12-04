@@ -225,7 +225,7 @@ def main():
     buenos = {}
     for pid, p in vistos.items():
         def descarta(motivo):
-            descartes.setdefault(motivo, []).append((p.get("product_title") or "")[:70])
+            descartes.setdefault(motivo, []).append(((p.get("product_title") or "")[:70], p.get("promotion_link") or p.get("product_detail_url") or ""))
         if (p.get("second_level_category_name") or "") != "Teléfonos móviles":
             descarta("no es 'Teléfonos móviles' (piezas/accesorios)")
             continue
@@ -258,7 +258,8 @@ def main():
         buenos[clave] = {"nombre": nombre, "ram": ram, "cap": cap, "precio": precio, "orig": orig,
                          "ventas": p.get("lastest_volume"), "valoracion": p.get("evaluate_rate"),
                          "tienda": p.get("shop_name"), "titulo": titulo[:90],
-                         "enlace_largo": len(p.get("promotion_link") or ""), "imagen": p.get("product_main_image_url")}
+                         "enlace": p.get("promotion_link") or "", "url": (p.get("product_detail_url") or "").split("?")[0],
+                         "imagen": p.get("product_main_image_url")}
 
     print("=" * 70)
     print(f"✅ LISTOS PARA IMPORTAR: {len(buenos)}")
@@ -266,13 +267,17 @@ def main():
         dto = round((1 - v["precio"] / v["orig"]) * 100) if v["orig"] > v["precio"] else 0
         print(f"- {v['nombre']} | {v['ram']}GB/{v['cap']}GB | {v['precio']:.0f} € (antes {v['orig']:.0f} €, -{dto}%) | ventas {v['ventas']} | {v['tienda']}")
         print(f"    título: {v['titulo']}")
+        print(f"    enlace afiliado: {v['enlace']}")
+        print(f"    ficha: {v['url']}")
+        print(f"    imagen: {v['imagen']}")
     print("=" * 70)
     print("❌ DESCARTADOS:")
     for motivo, lst in sorted(descartes.items(), key=lambda x: -len(x[1])):
         print(f"- {motivo}: {len(lst)}")
         if "sin RAM" in motivo or "marca" in motivo:
-            for t in lst[:60]:
+            for t, enlace in lst[:80]:
                 print(f"    · {t}")
+                print(f"        {enlace}")
 
 
 if __name__ == "__main__":
