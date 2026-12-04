@@ -18,18 +18,84 @@ APP_KEY = os.environ.get("ALI_APP_KEY", "").strip()
 APP_SECRET = os.environ.get("ALI_APP_SECRET", "").strip()
 TRACKING_ID = os.environ.get("ALI_TRACKING_ID", "").strip() or "marpe"
 
-# Búsquedas (palabras clave). Categoría 509 = Teléfonos y telecomunicaciones.
-BUSQUEDAS = [
-    "smartphone global version 5G",
-    "xiaomi redmi note",
-    "poco x",
-    "realme",
-    "samsung galaxy",
-    "honor",
-    "oppo",
-    "motorola",
+# ESTRATEGIA DE BÚSQUEDA
+# La API devuelve como mucho unas pocas páginas por palabra clave y siempre los más vendidos, así que una sola
+# búsqueda "xiaomi" solo ve el principio. Para cubrir el catálogo se combinan tres cosas:
+#  1) MARCAS x FRANJAS DE PRECIO: cada franja devuelve productos distintos (barato, medio, gama alta...).
+#  2) LÍNEAS/MODELOS concretos (Redmi Note 15, Poco F, Galaxy A, Xiaomi 12..40...): para lo que quede fuera.
+#  3) Se deduplica por product_id y se descartan accesorios (categoría), reacondicionados y marcas desconocidas.
+# Categoría 509 = Teléfonos y telecomunicaciones.
+MARCAS = [
+    "xiaomi", "redmi", "redmi note", "poco", "realme", "samsung galaxy", "honor", "oppo", "oneplus", "motorola",
+    "nothing phone", "zte", "nubia", "tecno", "infinix", "vivo", "iqoo", "google pixel", "huawei", "ulefone",
+    "doogee", "blackview", "cubot", "oukitel",
 ]
-POR_PAGINA = 20
+# Franjas de precio en euros (mín, máx)
+FRANJAS = [(80, 150), (150, 220), (220, 300), (300, 420), (420, 600), (600, 900), (900, 1500), (1500, 2500)]
+PAGINAS_MARCA = 3       # páginas por marca y franja
+# Líneas y modelos sin franja de precio. Se generan por numeración para no dejarse generaciones antiguas ni nuevas.
+def _n(prefijo, desde, hasta, sufijos=("",)):
+    return [f"{prefijo}{i}{x}".strip() for i in range(desde, hasta + 1) for x in sufijos]
+
+
+def _p(prefijo, numeros, sufijos=("",)):
+    return [f"{prefijo}{i}{x}".strip() for i in numeros for x in sufijos]
+
+
+MODELOS = []
+# --- Xiaomi / Redmi / Poco ---
+MODELOS += _n("xiaomi ", 11, 40, ("", "t")) + ["xiaomi mix", "xiaomi mix flip", "xiaomi mix fold", "xiaomi fold", "xiaomi civi",
+                                                "xiaomi civi 4", "xiaomi civi 5", "xiaomi ultra", "xiaomi pro"]
+MODELOS += _n("redmi note ", 8, 20, ("", " pro", " pro+", " pro plus", " pro max"))
+MODELOS += _n("redmi ", 9, 16, ("", "c")) + _n("redmi a", 1, 8) + _p("redmi k", (50, 60, 70, 80, 90)) + _n("redmi turbo ", 3, 6)
+MODELOS += _n("poco x", 3, 9, ("", " pro", " pro max", " gt")) + _n("poco f", 4, 10, ("", " pro", " ultra", " gt")) \
+           + _n("poco m", 4, 9, ("", " pro")) + _p("poco c", (40, 50, 51, 61, 65, 71, 75, 85)) + ["pocophone", "poco"]
+# --- Realme ---
+MODELOS += _n("realme ", 8, 20, ("", " pro", " pro+", " pro plus")) + _n("realme gt ", 2, 9, ("", " pro", " neo")) \
+           + ["realme gt neo", "realme gt neo 6", "realme gt neo 7", "realme gt 7t", "realme gt 8 pro"] \
+           + _p("realme c", (30, 33, 35, 51, 53, 55, 61, 63, 65, 67, 71, 75, 85, 100)) + _n("realme p", 1, 6, ("", " pro", " power")) \
+           + ["realme narzo 50", "realme narzo 60", "realme narzo 70", "realme narzo 80", "realme narzo 90", "realme note 50",
+              "realme note 60", "realme note 70", "realme narzo", "realme note", "realme neo", "realme v", "realme x"]
+# --- OnePlus ---
+MODELOS += _n("oneplus ", 8, 16, ("", "r", "s", " pro")) + _n("oneplus nord ", 2, 6, ("", " ce", " ce lite")) \
+           + ["oneplus nord n30", "oneplus nord n20", "oneplus open", "oneplus ace", "oneplus ace 3", "oneplus ace 5", "oneplus pad",
+              "oneplus nord ce 4", "oneplus nord ce 5", "oneplus nord", "oneplus"]
+# --- Oppo ---
+MODELOS += _n("oppo reno", 5, 16, ("", " pro", " pro+", " fs", " f")) + _n("oppo find x", 3, 10, ("", " pro", " ultra", " lite")) \
+           + _p("oppo a", (3, 5, 6, 7, 9, 16, 17, 38, 40, 53, 54, 57, 58, 60, 74, 78, 79, 80, 94, 96, 98)) + _n("oppo k", 10, 14) \
+           + ["oppo find n", "oppo find n3", "oppo find n5", "oppo find", "oppo reno", "oppo a"]
+# --- Honor ---
+MODELOS += _n("honor magic", 4, 9, ("", " pro", " lite")) + _n("honor magic v", 1, 6, ("", " flip")) \
+           + ["honor 50", "honor 70", "honor 80", "honor 90", "honor 200", "honor 300", "honor 400", "honor 500", "honor 600",
+              "honor 600 pro", "honor 600 lite", "honor 400 pro", "honor 400 lite", "honor 200 pro", "honor 200 lite", "honor 90 lite"] \
+           + _n("honor x", 5, 10, ("", "a", "b", "c", " plus")) + ["honor play", "honor magic", "honor"]
+# --- Samsung ---
+MODELOS += _p("samsung galaxy a", ("05", "06", "07", "15", "16", "17", "25", "26", "35", "36", "37", "55", "56", "57", "71", "73")) \
+           + _n("samsung galaxy s", 21, 27, ("", " ultra", " plus", " fe", " edge")) \
+           + _p("samsung galaxy m", (15, 16, 35, 36, 55)) + _n("samsung galaxy z fold", 3, 8) + _n("samsung galaxy z flip", 3, 8) \
+           + ["samsung galaxy note", "samsung galaxy xcover", "samsung galaxy f", "samsung galaxy a", "samsung galaxy s", "samsung galaxy m", "samsung galaxy"]
+# --- Motorola ---
+MODELOS += _n("motorola edge ", 30, 70, ("", " plus", " pro", " ultra", " fusion", " neo"))[::4] \
+           + _p("moto g", (5, 14, 15, 24, 34, 35, 54, 55, 64, 75, 84, 85, 86, 96, 100)) \
+           + ["motorola edge 40", "motorola edge 50", "motorola edge 60", "motorola edge 70", "moto e", "moto e14", "moto e15",
+              "motorola razr", "motorola razr 40", "motorola razr 50", "motorola razr 60", "motorola thinkphone", "motorola moto g", "motorola edge", "motorola"]
+# --- Nothing / CMF ---
+MODELOS += ["nothing phone 1", "nothing phone 2", "nothing phone 2a", "nothing phone 3", "nothing phone 3a", "nothing phone 4a", "cmf phone", "cmf phone 1", "cmf phone 2 pro"]
+# --- Vivo / iQOO ---
+MODELOS += ["vivo y28", "vivo y36", "vivo y400", "vivo v40", "vivo v50", "vivo v60", "vivo x100", "vivo x200", "vivo x300",
+            "vivo y", "vivo v", "vivo x", "vivo x fold", "vivo t", "iqoo neo", "iqoo z", "iqoo 13", "iqoo 15", "iqoo"]
+# --- Tecno / Infinix / ZTE / Nubia ---
+MODELOS += _n("tecno spark ", 20, 40, ("",))[::2] + ["tecno camon", "tecno pova", "tecno phantom", "tecno phantom x2", "tecno phantom v fold", "tecno pop", "tecno"] \
+           + _n("infinix hot ", 40, 60)[::2] + _n("infinix note ", 40, 60)[::2] + ["infinix zero", "infinix smart", "infinix gt", "infinix"] \
+           + ["zte blade", "zte axon", "zte nubia", "nubia z", "nubia redmagic", "redmagic", "nubia neo", "nubia flip", "nubia"]
+# --- Google / Huawei / otras ---
+MODELOS += _n("pixel ", 6, 10, ("", " pro", "a", " pro xl", " pro fold")) + _n("huawei nova ", 10, 15) + _n("huawei mate ", 50, 80, ("",))[::10] \
+           + ["huawei pura 70", "huawei p60", "huawei pocket", "huawei", "asus rog phone", "asus zenfone", "sony xperia", "sony xperia 1", "nokia", "hmd", "fairphone",
+              "meizu", "tcl", "itel", "ulefone armor", "doogee", "blackview", "cubot", "oukitel", "umidigi", "oscal"]
+# sin duplicados y manteniendo el orden
+MODELOS = list(dict.fromkeys(MODELOS))
+PAGINAS_MODELO = 1      # páginas por modelo (50 resultados; un modelo concreto no necesita más)
+POR_PAGINA = 50
 PRECIO_MIN = 80.0       # mismo suelo que compras.py para móviles
 PRECIO_MAX = 2500.0
 CAMPOS = ("product_id,product_title,product_main_image_url,target_sale_price,target_original_price,"
@@ -42,7 +108,7 @@ def firmar(params: dict) -> str:
     return hmac.new(APP_SECRET.encode(), base.encode(), hashlib.sha256).hexdigest().upper()
 
 
-def llamar(metodo: str, extra: dict):
+def llamar(metodo: str, extra: dict, _reintentos: int = 3):
     params = {
         "app_key": APP_KEY,
         "timestamp": str(int(time.time() * 1000)),
@@ -53,13 +119,22 @@ def llamar(metodo: str, extra: dict):
     params["sign"] = firmar(params)
     r = requests.post(ENDPOINT, data=params, timeout=40)
     try:
-        return r.status_code, r.json()
+        js = r.json()
     except Exception:
         return r.status_code, {"raw": r.text[:300]}
+    # Límite de frecuencia: esperar y repetir
+    if _reintentos > 0 and (js.get("error_response") or {}).get("code") == "ApiCallLimit":
+        time.sleep(2.5)
+        return llamar(metodo, extra, _reintentos - 1)
+    return r.status_code, js
 
 
-def buscar(palabra: str, pagina: int = 1):
+def buscar(palabra: str, pagina: int = 1, franja=None):
+    extra = {}
+    if franja:  # la API espera el precio en céntimos
+        extra = {"min_sale_price": int(franja[0] * 100), "max_sale_price": int(franja[1] * 100)}
     st, js = llamar("aliexpress.affiliate.product.query", {
+        **extra,
         "keywords": palabra,
         "category_ids": "509",
         "page_no": pagina,
@@ -88,8 +163,9 @@ from nombres import quitar_5g
 
 MARCAS = ("xiaomi", "redmi", "poco", "realme", "samsung", "honor", "oppo", "oneplus", "zte", "motorola", "moto",
           "nothing", "vivo", "infinix", "tecno", "google", "pixel", "tcl", "nubia", "huawei")
-_RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|honor|oppo|oneplus|zte|nubia|motorola|moto|"
-                       r"nothing|vivo|infinix|tecno|google|tcl|huawei)(?![A-Za-z0-9])", re.I)
+_RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|galaxy|honor|oppo|oneplus|zte|nubia|redmagic|motorola|moto|"
+                       r"nothing|cmf|vivo|iqoo|infinix|tecno|google|pixel|tcl|huawei|asus|rog|zenfone|sony|xperia|nokia|hmd|"
+                       r"fairphone|ulefone|doogee|blackview|cubot|oukitel|umidigi|oscal|meizu|itel)(?![A-Za-z0-9])", re.I)
 _PARAR = {"versión", "version", "global", "europea", "europeo", "eu", "ue", "eea", "smartphone", "teléfono", "telefono",
           "móvil", "movil", "celular", "inteligente", "con", "de", "del", "para", "original", "nuevo", "nueva", "oficial",
           "memoria", "ram", "pantalla", "batería", "bateria", "cámara", "camara", "android", "dual", "sim", "nfc", "ia",
@@ -212,15 +288,35 @@ def main():
         print("❌ Faltan ALI_APP_KEY / ALI_APP_SECRET")
         sys.exit(1)
     vistos = {}
-    for palabra in BUSQUEDAS:
-        prods = buscar(palabra)
-        print(f"🔎 '{palabra}': {len(prods)} resultados", flush=True)
-        for p in prods:
-            vistos.setdefault(str(p.get("product_id")), p)
-        time.sleep(0.4)
+
+    def ejecutar(palabra, franja, paginas):
+        total = nuevos = 0
+        precios = []
+        for pag in range(1, paginas + 1):
+            prods = buscar(palabra, pag, franja)
+            total += len(prods)
+            for p in prods:
+                try:
+                    precios.append(float(p.get("target_sale_price") or 0))
+                except ValueError:
+                    pass
+                if str(p.get("product_id")) not in vistos:
+                    nuevos += 1
+                    vistos[str(p.get("product_id"))] = p
+            time.sleep(0.3)
+            if len(prods) < POR_PAGINA:
+                break
+        etiqueta = f"'{palabra}'" + (f" {franja[0]}-{franja[1]}€" if franja else "")
+        rango = f" | precios vistos {min(precios):.0f}-{max(precios):.0f}€" if precios else ""
+        print(f"🔎 {etiqueta}: {total} resultados, {nuevos} nuevos{rango}", flush=True)
+
+    for marca in MARCAS:
+        for franja in FRANJAS:
+            ejecutar(marca, franja, PAGINAS_MARCA)
+    for modelo in MODELOS:
+        ejecutar(modelo, None, PAGINAS_MODELO)
 
     print(f"\n📦 Productos distintos: {len(vistos)}\n")
-    sonda_detalle(vistos)
     descartes = {}
     buenos = {}
     for pid, p in vistos.items():
