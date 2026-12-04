@@ -984,6 +984,47 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
                 nuevas += 1
     print(f"✅ Ofertas añadidas desde las fichas de modelo: {nuevas}", flush=True)
 
+MARCAS_CATALOGO = ("xiaomi", "apple", "vivo", "samsung", "realme", "poco", "oppo", "redmi")
+MAX_PAGINAS_MARCA = 30
+
+def _modelos_de_marcas():
+    """Recorre /marcas/<marca> (con su paginación) y devuelve {url_ficha: (nombre, imagen)} solo de móviles.
+    Las tablets (Pad, iPad, Tab) y el resto de categorías (relojes, auriculares...) no se añaden."""
+    encontrados = {}
+    for marca in MARCAS_CATALOGO:
+        total = 0
+        for pag in range(1, MAX_PAGINAS_MARCA + 1):
+            url = f"{BASE_URL}/marcas/{marca}" + (f"/page/{pag}" if pag > 1 else "")
+            html_r = _html_renderizado(url, css="ul.grid li a[href^='/telefonos/'] img")
+            if not html_r:
+                break
+            soup = BeautifulSoup(html_r, "lxml")
+            n_pag = 0
+            for a in soup.select("a[href^='/telefonos/']"):
+                if a.find_parent("li") is None or a.select_one("img") is None:
+                    continue
+                n_pag += 1
+                p_nom = a.select_one("p.font-bold") or a.select_one("p")
+                txt = p_nom.get_text(" ", strip=True) if p_nom else a.get_text(" ", strip=True)
+                txt = re.split(r"\s+Desde\s", txt)[0].strip()
+                if not txt:
+                    continue
+                nombre = _normalizar_nombre(txt)
+                if any(k in nombre.upper() for k in ["TAB", "IPAD", "PAD"]) or _RE_EXCLUIDO_FICHA.search(nombre) or es_excluido(nombre):
+                    continue
+                im = a.select_one("img")
+                src = im.get("src") or ""
+                if "url=" in src:
+                    q = urllib.parse.parse_qs(urllib.parse.urlparse(src).query)
+                    src = q["url"][0] if "url" in q else src
+                encontrados.setdefault(urllib.parse.urljoin(BASE_URL + "/", a["href"]), (nombre, src))
+            total += n_pag
+            if n_pag == 0:
+                break   # a partir de aquí la marca solo trae otras categorías
+        print(f"   Marca {marca}: {total} móviles en el catálogo", flush=True)
+    print(f"✅ Móviles de las páginas de marca: {len(encontrados)}", flush=True)
+    return encontrados
+
 def obtener_datos_remotos():
     print("--- FASE 1: ESCANEANDO COMPRAS SMARTPHONE ---")
 
@@ -1413,6 +1454,11 @@ def obtener_datos_remotos():
             continue
 
     try:
+        for _u, _v in _modelos_de_marcas().items():
+            modelos_fichas.setdefault(_u, _v)
+    except Exception as e:
+        print(f"⚠️ No se pudieron leer las páginas de marca: {type(e).__name__}: {str(e)[:120]}", flush=True)
+    try:
         _anadir_ofertas_de_fichas(productos_por_clave, modelos_fichas)
     except Exception as e:
         print(f"⚠️ No se pudieron añadir ofertas desde las fichas: {type(e).__name__}: {str(e)[:120]}", flush=True)
@@ -1515,6 +1561,10 @@ def sincronizar(remotos):
             if (not _ic) and (not local.get('images')) and match_remoto.get('imagen'):
                 cambios.append("foto (faltaba)")
                 update_data["images"] = [{"src": match_remoto['imagen']}]
+            if str(meta.get('omv_sin_foto', '')) == '1' and local.get('status') == 'draft' and ("images" in update_data or local.get('images')):
+                cambios.append("ya tiene foto: se publica")
+                update_data["status"] = "publish"
+                update_data["meta_data"].append({"key": "omv_sin_foto", "value": "0"})
 
             try:
                 if float(match_remoto['p_act']) != float(meta.get('precio_actual', 0)):
@@ -1626,7 +1676,7 @@ def sincronizar(remotos):
             print(f"   ⚠️ {p['nombre']} ({p['fuente']}): {e}. Se intentará en la próxima ejecución.", flush=True)
             continue
         data = {
-            "name": p['nombre'], "type": "simple", "status": "publish", "regular_price": str(p['p_reg']), "sale_price": str(p['p_act']),
+            "name": p['nombre'], "type": "simple", "status": "publish" if p['imagen'] else "draft", "regular_price": str(p['p_reg']), "sale_price": str(p['p_act']),
             "categories": [{"id": id_cat_padre}, {"id": id_cat_hijo}] if id_cat_hijo else [{"id": id_cat_padre}],
             "images": [{"src": p['imagen']}] if p['imagen'] else [],
             "meta_data": [
@@ -1648,6 +1698,9 @@ def sincronizar(remotos):
                 {"key": "enviado_desde_tg", "value": p['enviado_desde_tg']}
             ]
         }
+        if not p['imagen']:
+            data["meta_data"].append({"key": "omv_sin_foto", "value": "1"})
+            print(f"    📷 {p['nombre']} ({p['fuente']}): sin imagen, se crea en borrador y se avisa por correo.", flush=True)
 
         intentos = 0
         max_intentos = 10
@@ -1677,6 +1730,12 @@ def sincronizar(remotos):
                     print(f"⚠️ Error {res.status_code} al crear {p['nombre']} ({p['fuente']}): {res.text[:160]}", flush=True)
                     if 400 <= res.status_code < 500 and res.status_code != 429:
                         # Error de datos (p. ej. foto que no se descarga): reintentar una hora no lo arregla
+                        if data.get("images") and re.search(r"imag|image|upload|download", res.text, re.I):
+                            print(f"   📷 La imagen de {p['nombre']} no se pudo descargar: se crea en borrador sin ella.", flush=True)
+                            data["images"] = []
+                            data["status"] = "draft"
+                            data["meta_data"].append({"key": "omv_sin_foto", "value": "1"})
+                            continue
                         if intentos >= 3:
                             print(f"   ⏭️ Se deja para la próxima ejecución: {p['nombre']} ({p['fuente']}).", flush=True)
                             break
