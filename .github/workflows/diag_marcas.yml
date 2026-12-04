@@ -1,0 +1,19 @@
+name: Diag marcas (temporal)
+on:
+  push:
+    branches: [diag-marcas]
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install requests beautifulsoup4 lxml
+      - name: Diagnóstico
+        env:
+          SOURCE_URL_COMPRAS: ${{ secrets.SOURCE_URL_COMPRAS }}
+        run: python diag_marcas.py
