@@ -44,52 +44,52 @@ def _p(prefijo, numeros, sufijos=("",)):
 
 MODELOS = []
 # --- Xiaomi / Redmi / Poco ---
-MODELOS += _n("xiaomi ", 11, 40, ("", "t")) + ["xiaomi mix", "xiaomi mix flip", "xiaomi mix fold", "xiaomi fold", "xiaomi civi",
+MODELOS += _n("xiaomi ", 11, 28, ("", "t")) + ["xiaomi mix", "xiaomi mix flip", "xiaomi mix fold", "xiaomi fold", "xiaomi civi",
                                                 "xiaomi civi 4", "xiaomi civi 5", "xiaomi ultra", "xiaomi pro"]
-MODELOS += _n("redmi note ", 8, 20, ("", " pro", " pro+", " pro plus", " pro max"))
-MODELOS += _n("redmi ", 9, 16, ("", "c")) + _n("redmi a", 1, 8) + _p("redmi k", (50, 60, 70, 80, 90)) + _n("redmi turbo ", 3, 6)
-MODELOS += _n("poco x", 3, 9, ("", " pro", " pro max", " gt")) + _n("poco f", 4, 10, ("", " pro", " ultra", " gt")) \
-           + _n("poco m", 4, 9, ("", " pro")) + _p("poco c", (40, 50, 51, 61, 65, 71, 75, 85)) + ["pocophone", "poco"]
+MODELOS += _n("redmi note ", 8, 28, ("", " pro", " pro+", " pro plus", " pro max"))
+MODELOS += _n("redmi ", 9, 26, ("", "c")) + _n("redmi a", 1, 8) + _p("redmi k", (50, 60, 70, 80, 90, 100, 110, 120, 130, 140)) + _n("redmi turbo ", 3, 16)
+MODELOS += _n("poco x", 3, 19, ("", " pro", " pro max", " gt")) + _n("poco f", 4, 20, ("", " pro", " ultra", " gt")) \
+           + _n("poco m", 4, 19, ("", " pro")) + _p("poco c", (40, 50, 51, 61, 65, 71, 75, 85)) + ["pocophone", "poco"]
 # --- Realme ---
-MODELOS += _n("realme ", 8, 20, ("", " pro", " pro+", " pro plus")) + _n("realme gt ", 2, 9, ("", " pro", " neo")) \
+MODELOS += _n("realme ", 8, 28, ("", " pro", " pro+", " pro plus")) + _n("realme gt ", 2, 19, ("", " pro", " neo")) \
            + ["realme gt neo", "realme gt neo 6", "realme gt neo 7", "realme gt 7t", "realme gt 8 pro"] \
-           + _p("realme c", (30, 33, 35, 51, 53, 55, 61, 63, 65, 67, 71, 75, 85, 100)) + _n("realme p", 1, 6, ("", " pro", " power")) \
-           + ["realme narzo 50", "realme narzo 60", "realme narzo 70", "realme narzo 80", "realme narzo 90", "realme note 50",
+           + _p("realme c", (30, 33, 35, 51, 53, 55, 61, 63, 65, 67, 71, 75, 85, 100, 105, 110, 115, 120)) + _n("realme p", 1, 16, ("", " pro", " power")) \
+           + ["realme narzo 50", "realme narzo 60", "realme narzo 70", "realme narzo 80", "realme narzo 90", "realme narzo 100", "realme narzo 110", "realme narzo 120", "realme note 50",
               "realme note 60", "realme note 70", "realme narzo", "realme note", "realme neo", "realme v", "realme x"]
 # --- OnePlus ---
-MODELOS += _n("oneplus ", 8, 16, ("", "r", "s", " pro")) + _n("oneplus nord ", 2, 6, ("", " ce", " ce lite")) \
+MODELOS += _n("oneplus ", 8, 28, ("", "r", "s", " pro")) + _n("oneplus nord ", 2, 16, ("", " ce", " ce lite")) \
            + ["oneplus nord n30", "oneplus nord n20", "oneplus open", "oneplus ace", "oneplus ace 3", "oneplus ace 5", "oneplus pad",
               "oneplus nord ce 4", "oneplus nord ce 5", "oneplus nord", "oneplus"]
 # --- Oppo ---
-MODELOS += _n("oppo reno", 5, 16, ("", " pro", " pro+", " fs", " f")) + _n("oppo find x", 3, 10, ("", " pro", " ultra", " lite")) \
-           + _p("oppo a", (3, 5, 6, 7, 9, 16, 17, 38, 40, 53, 54, 57, 58, 60, 74, 78, 79, 80, 94, 96, 98)) + _n("oppo k", 10, 14) \
-           + ["oppo find n", "oppo find n3", "oppo find n5", "oppo find", "oppo reno", "oppo a"]
+MODELOS += _n("oppo reno", 5, 27, ("", " pro", " pro+", " fs", " f")) + _n("oppo find x", 3, 20, ("", " pro", " ultra", " lite")) \
+           + _p("oppo a", (3, 5, 6, 7, 8, 9, 10, 11, 12, 15, 16, 17, 38, 40, 53, 54, 57, 58, 60, 74, 78, 79, 80, 94, 96, 98, 100, 105)) + _n("oppo k", 10, 24) \
+           + ["oppo find n", "oppo find n3", "oppo find n5", "oppo find n6", "oppo find n7", "oppo find n8", "oppo find n9", "oppo find n10", "oppo find", "oppo reno", "oppo a"]
 # --- Honor ---
-MODELOS += _n("honor magic", 4, 9, ("", " pro", " lite")) + _n("honor magic v", 1, 6, ("", " flip")) \
+MODELOS += _n("honor magic", 4, 19, ("", " pro", " lite")) + _n("honor magic v", 1, 16, ("", " flip")) \
            + ["honor 50", "honor 70", "honor 80", "honor 90", "honor 200", "honor 300", "honor 400", "honor 500", "honor 600",
-              "honor 600 pro", "honor 600 lite", "honor 400 pro", "honor 400 lite", "honor 200 pro", "honor 200 lite", "honor 90 lite"] \
-           + _n("honor x", 5, 10, ("", "a", "b", "c", " plus")) + ["honor play", "honor magic", "honor"]
+              "honor 600 pro", "honor 600 lite", "honor 700", "honor 800", "honor 900", "honor 700 pro", "honor 700 lite", "honor 800 pro", "honor 400 pro", "honor 400 lite", "honor 200 pro", "honor 200 lite", "honor 90 lite"] \
+           + _n("honor x", 5, 20, ("", "a", "b", "c", " plus")) + ["honor play", "honor magic", "honor"]
 # --- Samsung ---
-MODELOS += _p("samsung galaxy a", ("05", "06", "07", "15", "16", "17", "25", "26", "35", "36", "37", "55", "56", "57", "71", "73")) \
-           + _n("samsung galaxy s", 21, 27, ("", " ultra", " plus", " fe", " edge")) \
-           + _p("samsung galaxy m", (15, 16, 35, 36, 55)) + _n("samsung galaxy z fold", 3, 8) + _n("samsung galaxy z flip", 3, 8) \
+MODELOS += _p("samsung galaxy a", ("05", "06", "07", "15", "16", "17", "25", "26", "35", "36", "37", "55", "56", "57", "58", "66", "67", "68", "71", "73", "77", "78", "87")) \
+           + _n("samsung galaxy s", 21, 37, ("", " ultra", " plus", " fe", " edge")) \
+           + _p("samsung galaxy m", (15, 16, 17, 26, 35, 36, 37, 46, 55, 56, 66)) + _n("samsung galaxy z fold", 3, 18) + _n("samsung galaxy z flip", 3, 18) \
            + ["samsung galaxy note", "samsung galaxy xcover", "samsung galaxy f", "samsung galaxy a", "samsung galaxy s", "samsung galaxy m", "samsung galaxy"]
 # --- Motorola ---
-MODELOS += _n("motorola edge ", 30, 70, ("", " plus", " pro", " ultra", " fusion", " neo"))[::4] \
-           + _p("moto g", (5, 14, 15, 24, 34, 35, 54, 55, 64, 75, 84, 85, 86, 96, 100)) \
+MODELOS += _n("motorola edge ", 30, 80, ("", " pro", " fusion")) \
+           + _p("moto g", (5, 14, 15, 24, 25, 34, 35, 45, 54, 55, 64, 65, 75, 76, 84, 85, 86, 95, 96, 100, 105, 106, 115, 116)) \
            + ["motorola edge 40", "motorola edge 50", "motorola edge 60", "motorola edge 70", "moto e", "moto e14", "moto e15",
-              "motorola razr", "motorola razr 40", "motorola razr 50", "motorola razr 60", "motorola thinkphone", "motorola moto g", "motorola edge", "motorola"]
+              "motorola razr", "motorola razr 40", "motorola razr 50", "motorola razr 60", "motorola razr 70", "motorola razr 80", "motorola razr 90", "motorola razr 100", "motorola thinkphone", "motorola moto g", "motorola edge", "motorola"]
 # --- Nothing / CMF ---
-MODELOS += ["nothing phone 1", "nothing phone 2", "nothing phone 2a", "nothing phone 3", "nothing phone 3a", "nothing phone 4a", "cmf phone", "cmf phone 1", "cmf phone 2 pro"]
+MODELOS += ["nothing phone 1", "nothing phone 2", "nothing phone 2a", "nothing phone 3", "nothing phone 3a", "nothing phone 4a", "nothing phone 4", "nothing phone 5", "nothing phone 6", "nothing phone 7", "nothing phone 8", "nothing phone 9", "nothing phone 10", "nothing phone 5a", "nothing phone 6a", "nothing phone 7a", "cmf phone", "cmf phone 1", "cmf phone 2 pro"]
 # --- Vivo / iQOO ---
-MODELOS += ["vivo y28", "vivo y36", "vivo y400", "vivo v40", "vivo v50", "vivo v60", "vivo x100", "vivo x200", "vivo x300",
-            "vivo y", "vivo v", "vivo x", "vivo x fold", "vivo t", "iqoo neo", "iqoo z", "iqoo 13", "iqoo 15", "iqoo"]
+MODELOS += ["vivo y28", "vivo y36", "vivo y400", "vivo v40", "vivo v50", "vivo v60", "vivo v70", "vivo v80", "vivo v90", "vivo x100", "vivo x200", "vivo x300", "vivo x400", "vivo x500", "vivo x600",
+            "vivo y", "vivo v", "vivo x", "vivo x fold", "vivo t", "iqoo neo", "iqoo z", "iqoo 13", "iqoo 15", "iqoo 16", "iqoo 17", "iqoo 18", "iqoo 19", "iqoo 20", "iqoo 25", "iqoo"]
 # --- Tecno / Infinix / ZTE / Nubia ---
-MODELOS += _n("tecno spark ", 20, 40, ("",))[::2] + ["tecno camon", "tecno pova", "tecno phantom", "tecno phantom x2", "tecno phantom v fold", "tecno pop", "tecno"] \
-           + _n("infinix hot ", 40, 60)[::2] + _n("infinix note ", 40, 60)[::2] + ["infinix zero", "infinix smart", "infinix gt", "infinix"] \
+MODELOS += _n("tecno spark ", 20, 50, ("",))[::2] + ["tecno camon", "tecno pova", "tecno phantom", "tecno phantom x2", "tecno phantom v fold", "tecno pop", "tecno"] \
+           + _n("infinix hot ", 40, 70)[::2] + _n("infinix note ", 40, 70)[::2] + ["infinix zero", "infinix smart", "infinix gt", "infinix"] \
            + ["zte blade", "zte axon", "zte nubia", "nubia z", "nubia redmagic", "redmagic", "nubia neo", "nubia flip", "nubia"]
 # --- Google / Huawei / otras ---
-MODELOS += _n("pixel ", 6, 10, ("", " pro", "a", " pro xl", " pro fold")) + _n("huawei nova ", 10, 15) + _n("huawei mate ", 50, 80, ("",))[::10] \
+MODELOS += _n("pixel ", 6, 20, ("", " pro", "a", " pro xl", " pro fold")) + _n("huawei nova ", 10, 25) + _n("huawei mate ", 50, 90, ("",))[::10] \
            + ["huawei pura 70", "huawei p60", "huawei pocket", "huawei", "asus rog phone", "asus zenfone", "sony xperia", "sony xperia 1", "nokia", "hmd", "fairphone",
               "meizu", "tcl", "itel", "ulefone armor", "doogee", "blackview", "cubot", "oukitel", "umidigi", "oscal"]
 # sin duplicados y manteniendo el orden
@@ -310,11 +310,12 @@ def main():
         rango = f" | precios vistos {min(precios):.0f}-{max(precios):.0f}€" if precios else ""
         print(f"🔎 {etiqueta}: {total} resultados, {nuevos} nuevos{rango}", flush=True)
 
-    for marca in MARCAS:
-        for franja in FRANJAS:
-            ejecutar(marca, franja, PAGINAS_MARCA)
-    for modelo in MODELOS:
-        ejecutar(modelo, None, PAGINAS_MODELO)
+    # En paralelo (5 hilos ≈ 6 llamadas/s, muy por debajo del límite de 1000/min) para no tardar media hora
+    from concurrent.futures import ThreadPoolExecutor
+    trabajos = [(m, f, PAGINAS_MARCA) for m in MARCAS for f in FRANJAS] + [(m, None, PAGINAS_MODELO) for m in MODELOS]
+    print(f"▶ {len(trabajos)} búsquedas", flush=True)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(lambda t: ejecutar(*t), trabajos))
 
     print(f"\n📦 Productos distintos: {len(vistos)}\n")
     descartes = {}
