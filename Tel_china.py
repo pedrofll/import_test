@@ -115,6 +115,8 @@ def log_bloque_inicio():
 
 
 def acortar_url(url_larga: str) -> str:
+    if str(url_larga).lower().startswith(("https://www.amazon.", "https://amazon.", "http://www.amazon.", "http://amazon.")):
+        return url_larga     # Amazon no admite acortadores de terceros: enlace directo con el tag
     """Acorta con is.gd, pero solo acepta respuestas que sean URL válidas.
     Si is.gd falla y devuelve textos como 'Error: database query failed', conserva la URL larga.
     """

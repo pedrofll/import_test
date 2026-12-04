@@ -199,6 +199,8 @@ def parse_eur_all(txt: str) -> list[int]:
         return 0
 
 def acortar_url(url_larga: str) -> str:
+    if str(url_larga).lower().startswith(("https://www.amazon.", "https://amazon.", "http://www.amazon.", "http://amazon.")):
+        return url_larga     # Amazon no admite acortadores de terceros: enlace directo con el tag
     """Acorta con is.gd (si falla o devuelve error, usa la original)."""
     try:
         url_encoded = urllib.parse.quote(url_larga, safe="")

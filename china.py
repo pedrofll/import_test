@@ -302,6 +302,8 @@ def analizar_pagina_interna(url_interna):
     return fuente_detectada, version_detectada, url_final
 
 def acortar_url(url):
+    if str(url).lower().startswith(("https://www.amazon.", "https://amazon.", "http://www.amazon.", "http://amazon.")):
+        return url     # Amazon no admite acortadores de terceros: enlace directo con el tag
     if not url:
         return ""
     try:

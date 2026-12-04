@@ -136,6 +136,8 @@ def calcular_precio_original(precio_actual: int, factor: float = 1.20) -> int:
 # (todo el archivo es EXACTAMENTE igual al tuyo, solo cambia esta función)
 
 def acortar_url(url_larga: str) -> str:
+    if str(url_larga).lower().startswith(("https://www.amazon.", "https://amazon.", "http://www.amazon.", "http://amazon.")):
+        return url_larga     # Amazon no admite acortadores de terceros: enlace directo con el tag
     try:
         if not url_larga:
             return ""
