@@ -157,8 +157,6 @@ def buscar(palabra: str, pagina: int = 1, franja=None):
 
 from nombres import quitar_5g
 
-MARCAS = ("xiaomi", "redmi", "poco", "realme", "samsung", "honor", "oppo", "oneplus", "zte", "motorola", "moto",
-          "nothing", "vivo", "google", "pixel", "nubia", "huawei")
 _RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|galaxy|honor|oppo|oneplus|zte|nubia|redmagic|motorola|moto|"
                        r"nothing|cmf|vivo|iqoo|google|pixel|huawei|asus|rog|zenfone|sony|xperia)(?![A-Za-z0-9])", re.I)
 _PARAR = {"versión", "version", "global", "europea", "europeo", "eu", "ue", "eea", "smartphone", "teléfono", "telefono",
