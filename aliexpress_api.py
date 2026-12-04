@@ -22,7 +22,7 @@ TRACKING_ID = os.environ.get("ALI_TRACKING_ID", "").strip() or "marpe"
 BUSQUEDAS = [
     "smartphone global version 5G",
     # Xiaomi
-    "xiaomi", "xiaomi 17", "redmi", "redmi note", "redmi note 15", "redmi note 14",
+    "xiaomi", "xiaomi mix", "xiaomi mix flip", "xiaomi mix fold", "xiaomi fold", "xiaomi civi", "redmi", "redmi note", "redmi note 15", "redmi note 14",
     # Poco
     "poco", "poco x", "poco f", "poco m", "poco c",
     # Realme
@@ -36,6 +36,8 @@ BUSQUEDAS = [
     # Otras
     "motorola", "motorola edge", "moto g", "nothing phone", "zte nubia", "tecno", "infinix", "vivo", "google pixel",
 ]
+# Xiaomi 12 ... 40 (y las T): los números altos devolverán poco, pero así no hay que tocar el script cuando salgan nuevos
+BUSQUEDAS += [f"xiaomi {n}" for n in range(12, 41)] + [f"xiaomi {n}t" for n in range(12, 31)]
 PAGINAS = 2             # páginas por búsqueda
 POR_PAGINA = 50
 PRECIO_MIN = 80.0       # mismo suelo que compras.py para móviles
