@@ -31,7 +31,7 @@ MARCAS = [
     "doogee", "blackview", "cubot", "oukitel",
 ]
 # Franjas de precio en euros (mín, máx)
-FRANJAS = [(80, 150), (150, 220), (220, 300), (300, 420), (420, 600), (600, 900), (900, 1500), (1500, 2500)]
+FRANJAS = [(100, 150), (150, 220), (220, 300), (300, 420), (420, 600), (600, 900), (900, 1500), (1500, 2500)]
 PAGINAS_MARCA = 3       # páginas por marca y franja
 # Líneas y modelos sin franja de precio. Se generan por numeración para no dejarse generaciones antiguas ni nuevas.
 def _n(prefijo, desde, hasta, sufijos=("",)):
@@ -96,7 +96,7 @@ MODELOS += _n("pixel ", 8, 15) + _n("huawei nova ", 11, 20) + _n("huawei mate ",
 MODELOS = list(dict.fromkeys(MODELOS))
 PAGINAS_MODELO = 1      # páginas por modelo (50 resultados; un modelo concreto no necesita más)
 POR_PAGINA = 50
-PRECIO_MIN = 80.0       # mismo suelo que compras.py para móviles
+PRECIO_MIN = 100.0      # precio mínimo de importación
 PRECIO_MAX = 2500.0
 CAMPOS = ("product_id,product_title,product_main_image_url,target_sale_price,target_original_price,"
           "promotion_link,product_detail_url,discount,first_level_category_name,second_level_category_name,"
