@@ -290,7 +290,8 @@ def _ficha(p):
     return f"https://es.aliexpress.com/item/{pid}.html" if pid else ""
 
 
-def main():
+def obtener_productos():
+    """Busca, filtra y deduplica. Devuelve (buenos, descartes)."""
     if not APP_KEY or not APP_SECRET:
         print("❌ Faltan ALI_APP_KEY / ALI_APP_SECRET")
         sys.exit(1)
@@ -373,8 +374,12 @@ def main():
                          "ventas": p.get("lastest_volume"), "valoracion": p.get("evaluate_rate"),
                          "tienda": p.get("shop_name"), "titulo": titulo[:90],
                          "enlace": p.get("promotion_link") or "", "url": _ficha(p),
-                         "imagen": p.get("product_main_image_url")}
+                         "imagen": p.get("product_main_image_url"), "id": str(p.get("product_id"))}
+    return buenos, descartes
 
+
+def main():
+    buenos, descartes = obtener_productos()
     print("=" * 70)
     print(f"✅ LISTOS PARA IMPORTAR: {len(buenos)}")
     for k, v in sorted(buenos.items()):
