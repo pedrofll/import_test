@@ -18,27 +18,39 @@ APP_KEY = os.environ.get("ALI_APP_KEY", "").strip()
 APP_SECRET = os.environ.get("ALI_APP_SECRET", "").strip()
 TRACKING_ID = os.environ.get("ALI_TRACKING_ID", "").strip() or "marpe"
 
-# Búsquedas (palabras clave). Categoría 509 = Teléfonos y telecomunicaciones.
-BUSQUEDAS = [
-    "smartphone global version 5G",
-    # Xiaomi
-    "xiaomi", "xiaomi mix", "xiaomi mix flip", "xiaomi mix fold", "xiaomi fold", "xiaomi civi", "redmi", "redmi note", "redmi note 15", "redmi note 14",
-    # Poco
-    "poco", "poco x", "poco f", "poco m", "poco c",
-    # Realme
-    "realme", "realme 16", "realme gt", "realme c", "realme note",
-    # Samsung
-    "samsung galaxy", "samsung galaxy a", "samsung galaxy s", "samsung galaxy m",
-    # Honor
-    "honor", "honor magic", "honor 400", "honor x",
-    # Oppo / OnePlus
-    "oppo", "oppo reno", "oppo find", "oppo a", "oneplus", "oneplus nord",
-    # Otras
-    "motorola", "motorola edge", "moto g", "nothing phone", "zte nubia", "tecno", "infinix", "vivo", "google pixel",
+# ESTRATEGIA DE BÚSQUEDA
+# La API devuelve como mucho unas pocas páginas por palabra clave y siempre los más vendidos, así que una sola
+# búsqueda "xiaomi" solo ve el principio. Para cubrir el catálogo se combinan tres cosas:
+#  1) MARCAS x FRANJAS DE PRECIO: cada franja devuelve productos distintos (barato, medio, gama alta...).
+#  2) LÍNEAS/MODELOS concretos (Redmi Note 15, Poco F, Galaxy A, Xiaomi 12..40...): para lo que quede fuera.
+#  3) Se deduplica por product_id y se descartan accesorios (categoría), reacondicionados y marcas desconocidas.
+# Categoría 509 = Teléfonos y telecomunicaciones.
+MARCAS = [
+    "xiaomi", "redmi", "redmi note", "poco", "realme", "samsung galaxy", "honor", "oppo", "oneplus", "motorola",
+    "nothing phone", "zte", "nubia", "tecno", "infinix", "vivo", "iqoo", "google pixel", "huawei", "ulefone",
+    "doogee", "blackview", "cubot", "oukitel",
+]
+# Franjas de precio en euros (mín, máx)
+FRANJAS = [(80, 150), (150, 220), (220, 300), (300, 420), (420, 600), (600, 900), (900, 1500), (1500, 2500)]
+PAGINAS_MARCA = 3       # páginas por marca y franja
+# Líneas y modelos sin franja de precio
+MODELOS = [
+    "xiaomi mix", "xiaomi mix flip", "xiaomi mix fold", "xiaomi fold", "xiaomi civi", "xiaomi ultra", "xiaomi pro",
+    "redmi note 15", "redmi note 14", "redmi note 13", "redmi note 17", "redmi 15", "redmi 14c", "redmi 13", "redmi a5",
+    "redmi turbo", "redmi k",
+    "poco x", "poco f", "poco m", "poco c", "poco x8", "poco f8", "poco f9", "poco m8",
+    "realme 16", "realme 15", "realme 14", "realme gt", "realme c", "realme note", "realme p", "realme narzo",
+    "samsung galaxy a", "samsung galaxy s", "samsung galaxy m", "samsung galaxy z fold", "samsung galaxy z flip",
+    "samsung galaxy a57", "samsung galaxy a56", "samsung galaxy a36", "samsung galaxy s25", "samsung galaxy s26",
+    "honor magic", "honor 600", "honor 400", "honor x", "honor x9", "honor x7", "honor 200", "honor magic v",
+    "oppo reno", "oppo find", "oppo find x", "oppo a", "oppo k", "oneplus nord", "oneplus 13", "oneplus 15", "oneplus ace",
+    "motorola edge", "moto g", "moto e", "motorola razr", "motorola g",
+    "nothing phone 3", "cmf phone", "nubia", "zte blade", "tecno spark", "tecno camon", "tecno pova", "infinix hot",
+    "infinix note", "infinix zero", "vivo y", "vivo v", "vivo x", "iqoo", "pixel 9", "pixel 10", "huawei nova", "huawei pura",
 ]
 # Xiaomi 12 ... 40 (y las T): los números altos devolverán poco, pero así no hay que tocar el script cuando salgan nuevos
-BUSQUEDAS += [f"xiaomi {n}" for n in range(12, 41)] + [f"xiaomi {n}t" for n in range(12, 31)]
-PAGINAS = 2             # páginas por búsqueda
+MODELOS += [f"xiaomi {n}" for n in range(12, 41)] + [f"xiaomi {n}t" for n in range(12, 31)]
+PAGINAS_MODELO = 2      # páginas por modelo
 POR_PAGINA = 50
 PRECIO_MIN = 80.0       # mismo suelo que compras.py para móviles
 PRECIO_MAX = 2500.0
@@ -68,8 +80,12 @@ def llamar(metodo: str, extra: dict):
         return r.status_code, {"raw": r.text[:300]}
 
 
-def buscar(palabra: str, pagina: int = 1):
+def buscar(palabra: str, pagina: int = 1, franja=None):
+    extra = {}
+    if franja:  # la API espera el precio en céntimos
+        extra = {"min_sale_price": int(franja[0] * 100), "max_sale_price": int(franja[1] * 100)}
     st, js = llamar("aliexpress.affiliate.product.query", {
+        **extra,
         "keywords": palabra,
         "category_ids": "509",
         "page_no": pagina,
@@ -222,19 +238,33 @@ def main():
         print("❌ Faltan ALI_APP_KEY / ALI_APP_SECRET")
         sys.exit(1)
     vistos = {}
-    for palabra in BUSQUEDAS:
+
+    def ejecutar(palabra, franja, paginas):
         total = nuevos = 0
-        for pag in range(1, PAGINAS + 1):
-            prods = buscar(palabra, pag)
+        precios = []
+        for pag in range(1, paginas + 1):
+            prods = buscar(palabra, pag, franja)
             total += len(prods)
             for p in prods:
+                try:
+                    precios.append(float(p.get("target_sale_price") or 0))
+                except ValueError:
+                    pass
                 if str(p.get("product_id")) not in vistos:
                     nuevos += 1
                     vistos[str(p.get("product_id"))] = p
             time.sleep(0.3)
             if len(prods) < POR_PAGINA:
                 break
-        print(f"🔎 '{palabra}': {total} resultados, {nuevos} nuevos", flush=True)
+        etiqueta = f"'{palabra}'" + (f" {franja[0]}-{franja[1]}€" if franja else "")
+        rango = f" | precios vistos {min(precios):.0f}-{max(precios):.0f}€" if precios else ""
+        print(f"🔎 {etiqueta}: {total} resultados, {nuevos} nuevos{rango}", flush=True)
+
+    for marca in MARCAS:
+        for franja in FRANJAS:
+            ejecutar(marca, franja, PAGINAS_MARCA)
+    for modelo in MODELOS:
+        ejecutar(modelo, None, PAGINAS_MODELO)
 
     print(f"\n📦 Productos distintos: {len(vistos)}\n")
     descartes = {}
