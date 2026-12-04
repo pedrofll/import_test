@@ -432,7 +432,7 @@ def limpiar_url_sin_afiliado(url, fuente):
 # Hosts que son enlaces de Chinabay / acortadores con SU afiliado: si tras resolver seguimos en uno, no se importa.
 HOSTS_ENLACE_CHINABAY = ("chinabay.pro", "chinabay.es", "s.click.aliexpress.com", "s.zbanx.com", "bit.ly", "is.gd", "tidd.ly", "awin1.com", "tradedoubler.com", "tradetracker.net")
 TIENDAS_POR_DOMINIO = [
-    ("aliexpress", "Aliexpress"), ("amazon.", "Amazon"), ("amzn.to", "Amazon"), ("mediamarkt", "MediaMarkt"),
+    ("aliexpress", "AliExpress"), ("amazon.", "Amazon"), ("amzn.to", "Amazon"), ("mediamarkt", "MediaMarkt"),
     ("dhgate", "DHGate"), ("tradingshenzhen", "Tradingshenzhen"), ("miravia", "Miravia"), ("gshopper", "Gshopper"),
     ("banggood", "Banggood"), ("pccomponentes", "PcComponentes"), ("fnac", "Fnac"), ("phonehouse", "Phone House"),
     ("mi.com", "Mi Store"), ("xiaomi.com", "Mi Store"), ("eleczone", "Eleczone"), ("geekbuying", "Geekbuying"),
@@ -742,7 +742,7 @@ def obtener_productos_remotos():
                     url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_PHONE_HOUSE)
                 elif _es_xiaomi_store(url_importada_sin_afiliado):
                     url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_XIAOMI_STORE)
-                elif fuente_real in ["Aliexpress", "AliExpress Plaza", "Mi Store"] or "aliexpress" in url_importada_sin_afiliado.lower():
+                elif fuente_real in ["Aliexpress", "AliExpress", "AliExpress Plaza", "Mi Store"] or "aliexpress" in url_importada_sin_afiliado.lower():
                     _m_ali = re.search(r"/item/(\d{10,})", url_importada_sin_afiliado)
                     if _m_ali:
                         url_importada_sin_afiliado = f"https://es.aliexpress.com/item/{_m_ali.group(1)}.html"

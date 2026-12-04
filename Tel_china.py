@@ -825,7 +825,7 @@ def detectar_fuente_por_url(url: str) -> str:
     if "amazon.es" in u or "amazon." in u:
         return "Amazon"
     if "aliexpress" in u:
-        return "Aliexpress"
+        return "AliExpress"
     if "mediamarkt" in u:
         return "MediaMarkt"
     if "fnac.es" in u:
@@ -1117,7 +1117,7 @@ async def main():
             print(f"⚠️ Acortador devolvió valor no válido, se conserva URL larga: {url_oferta}")
             url_oferta = url_sin_acortar_con_mi_afiliado
 
-        enviado_desde = "España" if fuente in ["Aliexpress", "Amazon", "powerplanet", "Fnac", "MediaMarkt", "Phone House"] else "China"
+        enviado_desde = "España" if fuente in ["AliExpress", "Aliexpress", "Amazon", "powerplanet", "Fnac", "MediaMarkt", "Phone House"] else "China"
         if enviado_desde == "España":
             enviado_desde_tg = "🇪🇸 España"
         elif enviado_desde == "Europa":

@@ -713,7 +713,7 @@ _CLAVES_SOSPECHOSAS = set()   # ofertas que hoy vienen con un precio absurdo: si
 _REFS_SOSPECHOSAS = {}   # 'nombre|ram|rom' -> precio anterior (tachado) de una tarjeta rechazada por precio absurdo; sirve de referencia al leer la ficha
 _FICHAS_FALLIDAS = set()   # modelos cuya ficha no se pudo leer hoy: no se retiran sus productos como obsoletos
 _RE_EXCLUIDO_FICHA = re.compile(r"\bdreame\b", re.I)
-_FUENTES_ES_6 = ["MediaMarkt", "AliExpress Plaza", "PcComponentes", "Fnac", "Amazon", "Phone House"]
+_FUENTES_ES_6 = ["MediaMarkt", "AliExpress", "PcComponentes", "Fnac", "Amazon", "Phone House"]
 
 def _num_eur(txt):
     m = re.search(r"(\d[\d\.]*)(?:,(\d+))?\s*€", txt or "")
@@ -734,10 +734,10 @@ def _variante(txt):
 def _fmt_precio(v):
     return str(int(v)) if float(v).is_integer() else f"{v:.2f}"
 
-_FUENTE_CANON = {"aliexpress": "AliExpress Plaza", "aliexpress plaza": "AliExpress Plaza"}
+_FUENTE_CANON = {"aliexpress": "AliExpress", "aliexpress plaza": "AliExpress"}
 
 def _canon_fuente(f):
-    """En las filas de la ficha la tienda es 'AliExpress'; en el listado es 'AliExpress Plaza'. Misma tienda, mismo nombre."""
+    """En las filas de la ficha la tienda es 'AliExpress'; en el listado es 'AliExpress Plaza'. Misma tienda; se guarda siempre como 'AliExpress'."""
     f = re.sub(r"\s+", " ", (f or "")).strip()
     return _FUENTE_CANON.get(f.lower(), f)
 
@@ -875,7 +875,7 @@ def _enlaces_oferta(fuente, url_imp):
     u = url_exp
     if fuente == "MediaMarkt":
         u = url_exp.split("?")[0]
-    elif fuente == "AliExpress Plaza":
+    elif fuente == "AliExpress":
         u = url_exp.split(".html")[0] + ".html" if ".html" in url_exp else url_exp.split("?")[0]
     elif fuente == "Fnac":
         if "&sv_" in url_exp:
@@ -891,7 +891,7 @@ def _enlaces_oferta(fuente, url_imp):
         return None
     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
         con = _unir_aff(u, ID_AFILIADO_MEDIAMARKT)
-    elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
+    elif fuente == "AliExpress" and ID_AFILIADO_ALIEXPRESS:
         con = _unir_aff(u, ID_AFILIADO_ALIEXPRESS)
     elif fuente == "Fnac" and ID_AFILIADO_FNAC:
         aff = ID_AFILIADO_FNAC
@@ -1093,7 +1093,7 @@ def obtener_datos_remotos():
     # en varias páginas (ofertas + marca, etc.). Para trazabilidad, acumulamos el/los orígenes en 'paginas_origen'.
     productos_por_clave = {}
     modelos_fichas = {}
-    fuentes_6_principales = ["MediaMarkt", "AliExpress Plaza", "PcComponentes", "Fnac", "Amazon", "Phone House"]
+    fuentes_6_principales = ["MediaMarkt", "AliExpress", "PcComponentes", "Fnac", "Amazon", "Phone House"]
 
     if not URLS_PAGINAS:
         print("ERROR: No hay URLs configuradas. Define SOURCE_URL_COMPRAS o COMPRAS_URLS.")
@@ -1194,14 +1194,14 @@ def obtener_datos_remotos():
 
                     fuente = re.sub(r"^\s*Cómpralo en\s*", "", btn.get_text(" ", strip=True)).strip() or "Tienda"
                     if fuente.lower() == "aliexpress":
-                        fuente = "AliExpress Plaza"
+                        fuente = "AliExpress"
                     fuente_norm = (fuente or "").strip().lower()
                     url_importada_sin_afiliado = url_exp
 
                     # Normalización de URL sin parámetros según fuente
                     if fuente == "MediaMarkt":
                         url_importada_sin_afiliado = url_exp.split("?")[0]
-                    elif fuente == "AliExpress Plaza":
+                    elif fuente == "AliExpress":
                         url_importada_sin_afiliado = (
                             url_exp.split(".html")[0] + ".html" if ".html" in url_exp else url_exp.split("?")[0]
                         )
@@ -1229,7 +1229,7 @@ def obtener_datos_remotos():
                     # Construir URL con afiliado usando variables de entorno
                     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
                         url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_MEDIAMARKT)
-                    elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
+                    elif fuente == "AliExpress" and ID_AFILIADO_ALIEXPRESS:
                         url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_ALIEXPRESS)
                     elif fuente == "Fnac" and ID_AFILIADO_FNAC:
                         aff = ID_AFILIADO_FNAC
@@ -1426,7 +1426,7 @@ def obtener_datos_remotos():
                     # Normalización de URL sin parámetros según fuente
                     if fuente == "MediaMarkt":
                         url_importada_sin_afiliado = url_exp.split("?")[0]
-                    elif fuente == "AliExpress Plaza":
+                    elif fuente == "AliExpress":
                         url_importada_sin_afiliado = (
                             url_exp.split(".html")[0] + ".html" if ".html" in url_exp else url_exp.split("?")[0]
                         )
@@ -1448,7 +1448,7 @@ def obtener_datos_remotos():
                     # Construir URL con afiliado usando variables de entorno (mismo comportamiento que el parser HTML)
                     if fuente == "MediaMarkt" and ID_AFILIADO_MEDIAMARKT:
                         url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_MEDIAMARKT)
-                    elif fuente == "AliExpress Plaza" and ID_AFILIADO_ALIEXPRESS:
+                    elif fuente == "AliExpress" and ID_AFILIADO_ALIEXPRESS:
                         url_sin_acortar_con_mi_afiliado = _unir_aff(url_importada_sin_afiliado, ID_AFILIADO_ALIEXPRESS)
                     elif fuente == "Fnac" and ID_AFILIADO_FNAC:
                         aff = ID_AFILIADO_FNAC
