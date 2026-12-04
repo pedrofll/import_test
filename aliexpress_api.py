@@ -92,6 +92,7 @@ PAGINAS_MODELO = 1      # páginas por modelo (50 resultados; un modelo concreto
 POR_PAGINA = 50
 PRECIO_MIN = 100.0      # precio mínimo de importación
 PRECIO_MAX = 2500.0
+VENTAS_MIN = 5          # ventas recientes mínimas (campo lastest_volume de la API)
 CAMPOS = ("product_id,product_title,product_main_image_url,target_sale_price,target_original_price,"
           "promotion_link,product_detail_url,discount,first_level_category_name,second_level_category_name,"
           "lastest_volume,evaluate_rate,shop_name,commission_rate,target_sale_price_currency")
@@ -344,6 +345,13 @@ def main():
             continue
         if not (PRECIO_MIN <= precio <= PRECIO_MAX):
             descarta(f"precio fuera de rango")
+            continue
+        try:
+            ventas = int(p.get("lastest_volume") or 0)
+        except ValueError:
+            ventas = 0
+        if ventas < VENTAS_MIN:
+            descarta(f"menos de {VENTAS_MIN} ventas")
             continue
         nombre, ram, cap = limpiar_titulo(titulo)
         if not nombre or not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy)", nombre):
