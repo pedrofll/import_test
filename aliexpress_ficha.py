@@ -50,10 +50,12 @@ def comprobar(item: str, precio_api: float):
             datos = {"error": f"{type(e).__name__}: {str(e)[:100]}"}
         _cache[item] = datos
     if datos.get("error"):
-        return {"ok": False, "precio_ficha": None, "origen": None, "motivo": f"no se pudo abrir la ficha ({datos['error'][:100]})"}
+        return {"ok": False, "precio_ficha": None, "origen": None, "legible": False, "motivo": f"no se pudo abrir la ficha ({datos['error'][:100]})"}
     precio, origen = leer(datos.get("texto", ""))
     if not precio:
-        return {"ok": False, "precio_ficha": None, "origen": origen, "motivo": "no se pudo leer el precio de la ficha"}
+        resumen = re.sub(r"\s+", " ", datos.get("texto", "") or "")[:300]
+        return {"ok": False, "precio_ficha": None, "origen": origen, "legible": False,
+                "motivo": f"no se pudo leer el precio de la ficha. Texto recibido ({len(datos.get('texto') or '')} car.): «{resumen}»"}
     if abs(precio - precio_api) > precio_api * TOLERANCIA:
         return {"ok": False, "precio_ficha": precio, "origen": origen,
                 "motivo": f"precio de la ficha {precio:.2f}€ distinto al de la API {precio_api:.0f}€"}
