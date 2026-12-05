@@ -94,6 +94,8 @@ PRECIO_MIN = 100.0      # precio mínimo de importación
 PRECIO_MAX = 2500.0
 RATIO_CARO = 1.35       # una oferta por encima de 1,35x la mediana del mismo móvil se descarta
 RATIO_BARATO = 0.65     # y por debajo de 0,65x también (suele ser un anuncio engañoso o de otra variante)
+# Productos descartados a mano (id de AliExpress) porque su precio no cuadra con la ficha
+EXCLUIDOS_IDS = {"1005012101289367"}   # Honor 600 Lite: API 386 € vs ficha 462 €
 VENTAS_MIN = 0          # ventas recientes mínimas (campo lastest_volume de la API)
 CAMPOS = ("product_id,product_title,product_main_image_url,target_sale_price,target_original_price,"
           "promotion_link,product_detail_url,discount,first_level_category_name,second_level_category_name,"
@@ -383,6 +385,9 @@ def obtener_productos():
             ventas = 0
         if ventas < VENTAS_MIN:
             descarta(f"menos de {VENTAS_MIN} ventas")
+            continue
+        if str(p.get("product_id")) in EXCLUIDOS_IDS:
+            descarta("excluido a mano (precio no cuadra con la ficha)")
             continue
         nombre, ram, cap = limpiar_titulo(titulo)
         if not nombre or not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy)", nombre):
