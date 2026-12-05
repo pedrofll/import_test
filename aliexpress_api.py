@@ -92,7 +92,9 @@ PAGINAS_MODELO = 1      # páginas por modelo (50 resultados; un modelo concreto
 POR_PAGINA = 50
 PRECIO_MIN = 100.0      # precio mínimo de importación
 PRECIO_MAX = 2500.0
-VENTAS_MIN = 5          # ventas recientes mínimas (campo lastest_volume de la API)
+RATIO_CARO = 1.35       # una oferta por encima de 1,35x la mediana del mismo móvil se descarta
+RATIO_BARATO = 0.65     # y por debajo de 0,65x también (suele ser un anuncio engañoso o de otra variante)
+VENTAS_MIN = 0          # ventas recientes mínimas (campo lastest_volume de la API)
 CAMPOS = ("product_id,product_title,product_main_image_url,target_sale_price,target_original_price,"
           "promotion_link,product_detail_url,discount,first_level_category_name,second_level_category_name,"
           "lastest_volume,evaluate_rate,shop_name,commission_rate,target_sale_price_currency")
@@ -355,6 +357,7 @@ def obtener_productos():
     print(f"\n📦 Productos distintos: {len(vistos)}\n")
     descartes = {}
     buenos = {}
+    cands = []
     for pid, p in vistos.items():
         def descarta(motivo):
             descartes.setdefault(motivo, []).append(((p.get("product_title") or "")[:70], _ficha(p), p.get("promotion_link") or ""))
@@ -393,15 +396,33 @@ def obtener_productos():
             continue
         if orig < precio or orig > precio * 1.35:   # un móvil rara vez baja más de un 26%: si no, el "antes" está inflado
             orig = precio  # precio anterior incoherente: se publica sin descuento
-        clave = f"{nombre}_{cap}_{ram}"
-        if clave in buenos and buenos[clave]["precio"] <= precio:
-            descarta("duplicado más caro")
-            continue
-        buenos[clave] = {"nombre": nombre, "ram": ram, "cap": cap, "precio": precio, "orig": orig,
-                         "ventas": p.get("lastest_volume"), "valoracion": p.get("evaluate_rate"),
-                         "tienda": p.get("shop_name"), "titulo": titulo[:90],
-                         "enlace": p.get("promotion_link") or "", "url": _ficha(p),
-                         "imagen": p.get("product_main_image_url"), "id": str(p.get("product_id"))}
+        cands.append({"nombre": nombre, "ram": ram, "cap": cap, "precio": precio, "orig": orig,
+                      "ventas": p.get("lastest_volume"), "valoracion": p.get("evaluate_rate"),
+                      "tienda": p.get("shop_name"), "titulo": titulo[:90],
+                      "enlace": p.get("promotion_link") or "", "url": _ficha(p),
+                      "imagen": p.get("product_main_image_url"), "id": str(p.get("product_id"))})
+
+    # --- Precios sensatos: cada oferta se compara con la mediana del mismo móvil (nombre + RAM + capacidad) ---
+    from statistics import median
+    grupos = {}
+    for c in cands:
+        grupos.setdefault((c["nombre"], c["ram"], c["cap"]), []).append(c)
+    for (nombre, ram, cap), lst in grupos.items():
+        ref = median([c["precio"] for c in lst]) if len(lst) >= 3 else None
+        for c in sorted(lst, key=lambda x: x["precio"]):
+            if ref and c["precio"] > ref * RATIO_CARO:
+                descartes.setdefault("precio disparatado (muy por encima del resto)", []).append((c["titulo"], c["url"], f"{c['precio']:.0f}€ vs mediana {ref:.0f}€"))
+                continue
+            if ref and c["precio"] < ref * RATIO_BARATO:
+                descartes.setdefault("precio sospechosamente bajo", []).append((c["titulo"], c["url"], f"{c['precio']:.0f}€ vs mediana {ref:.0f}€"))
+                continue
+            clave = f"{nombre}_{cap}_{ram}"
+            if clave in buenos:
+                descartes.setdefault("duplicado más caro", []).append((c["titulo"], c["url"], ""))
+                continue
+            c["mediana"] = ref
+            c["n_ofertas"] = len(lst)
+            buenos[clave] = c
     return buenos, descartes
 
 
@@ -420,11 +441,11 @@ def main():
     print("❌ DESCARTADOS:")
     for motivo, lst in sorted(descartes.items(), key=lambda x: -len(x[1])):
         print(f"- {motivo}: {len(lst)}")
-        if "sin RAM" in motivo or "marca" in motivo:
+        if "sin RAM" in motivo or "marca" in motivo or motivo.startswith("precio "):
             for t, ficha, enlace in lst[:120]:
                 print(f"    · {t}")
                 print(f"        ficha: {ficha}")
-                print(f"        afiliado: {enlace}")
+                print(f"        {'dato' if motivo.startswith('precio ') else 'afiliado'}: {enlace}")
 
 
 if __name__ == "__main__":
