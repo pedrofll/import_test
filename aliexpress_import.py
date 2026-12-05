@@ -119,16 +119,20 @@ def main():
     por_item = {l["item"]: l for l in propios if l["item"]}
     creados, actualizados, ignorados, ya_existen, saltados_tope, fallidos, precio_raro = [], [], [], [], [], [], []
     vistos_ids = set()
-    rechazados_ficha, fichas_abiertas = [], [0]
+    rechazados_ficha, fichas_abiertas, ilegibles_seguidas = [], [0], [0]
 
     def verificar(r):
         """True si el precio de la ficha real cuadra con el de la API y el envío es desde España."""
         if fichas_abiertas[0] >= MAX_FICHAS:
             rechazados_ficha.append((r['nombre'], 'tope de fichas por ejecución alcanzado'))
             return False
+        if ilegibles_seguidas[0] >= 3:
+            rechazados_ficha.append((r['nombre'], 'comprobación no disponible: 3 fichas seguidas sin poder leerse'))
+            return False
         fichas_abiertas[0] += 1
         c = ficha.comprobar(r['id_item'], r['precio_actual'])
         print(f"   🔎 ficha: precio {c['precio_ficha']}€ | envío desde {c['origen']} | {'OK' if c['ok'] else 'RECHAZADO: ' + c['motivo']}", flush=True)
+        ilegibles_seguidas[0] = 0 if c.get('legible', True) else ilegibles_seguidas[0] + 1
         if c['ok'] and c['origen'] and 'espa' not in c['origen'].lower():
             c = dict(c, ok=False, motivo=f"envío desde {c['origen']} (no España)")
             print(f"   ⛔ {c['motivo']}", flush=True)
