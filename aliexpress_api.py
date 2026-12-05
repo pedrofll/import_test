@@ -357,6 +357,11 @@ def obtener_productos():
         list(pool.map(lambda t: ejecutar(*t), trabajos))
 
     print(f"\n📦 Productos distintos: {len(vistos)}\n")
+    return filtrar(vistos)
+
+
+def filtrar(vistos):
+    """Filtra y deduplica productos (de la API o de un Excel del portal). Devuelve (buenos, descartes)."""
     descartes = {}
     buenos = {}
     cands = []
