@@ -95,6 +95,14 @@ def main():
     print(f"=== IMPORTADOR ALIEXPRESS API — modo {'PUBLICAR' if MODO_PUBLICAR else 'ENSAYO (no escribe nada)'} ===", flush=True)
     buenos, descartes = ali.obtener_productos()
     remotos = [_a_registro(v) for v in buenos.values()]
+    # Los más vendidos primero (el tope por ejecución se queda con los mejores)
+    remotos.sort(key=lambda r: (-(int(r["ventas"] or 0)), r["nombre"]))
+    # Enlaces de afiliado cortos con la API de generación de enlaces; si falla se usa el largo de la búsqueda
+    cortos = ali.generar_enlaces([r["url_imp"] for r in remotos])
+    print(f"🔗 Enlaces cortos generados por la API: {len(cortos)} de {len(remotos)}", flush=True)
+    for r in remotos:
+        if cortos.get(r["url_imp"]):
+            r["url_afiliado"] = cortos[r["url_imp"]]
     print(f"\n📦 Productos válidos de la API: {len(remotos)}", flush=True)
     for motivo, lst in sorted(descartes.items(), key=lambda x: -len(x[1])):
         print(f"   ❌ {motivo}: {len(lst)}", flush=True)

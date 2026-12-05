@@ -284,6 +284,33 @@ def sonda_detalle(vistos):
             time.sleep(1.5)
 
 
+def generar_enlaces(urls):
+    """Enlaces de afiliado cortos (https://s.click.aliexpress.com/e/_xxxx) para una lista de fichas, con mi tracking_id.
+    Devuelve {url_ficha: enlace}. Si la API falla devuelve lo que haya (puede estar vacío)."""
+    res = {}
+    urls = [u for u in urls if u]
+    for i in range(0, len(urls), 40):
+        lote = urls[i:i + 40]
+        st, js = llamar("aliexpress.affiliate.link.generate", {
+            "app_signature": "ofertasdemoviles",
+            "promotion_link_type": "0",
+            "source_values": ",".join(lote),
+            "tracking_id": TRACKING_ID,
+        })
+        try:
+            r = js["aliexpress_affiliate_link_generate_response"]["resp_result"]
+            if str(r.get("resp_code")) != "200":
+                print(f"⚠️ link.generate: resp_code={r.get('resp_code')} msg={r.get('resp_msg')}", flush=True)
+                continue
+            for it in (r["result"]["promotion_links"]["promotion_link"] or []):
+                if it.get("promotion_link") and it.get("source_value"):
+                    res[it["source_value"]] = it["promotion_link"]
+        except Exception:
+            print(f"⚠️ link.generate: respuesta inesperada: {str(js)[:300]}", flush=True)
+        time.sleep(0.5)
+    return res
+
+
 def _ficha(p):
     """Enlace directo a la ficha del producto (sin afiliado), a partir del id."""
     pid = str(p.get("product_id") or "").strip()
@@ -364,7 +391,7 @@ def obtener_productos():
         if not ram or not cap:
             descarta("sin RAM/capacidad en el título")
             continue
-        if orig < precio or orig > precio * 2.5:
+        if orig < precio or orig > precio * 1.35:   # un móvil rara vez baja más de un 26%: si no, el "antes" está inflado
             orig = precio  # precio anterior incoherente: se publica sin descuento
         clave = f"{nombre}_{cap}_{ram}"
         if clave in buenos and buenos[clave]["precio"] <= precio:
