@@ -67,3 +67,48 @@ for metodo, clave, extra in (
                 enc[str(p.get("product_id"))] = sale(p)
         time.sleep(1)
     informe(f"{metodo} {extra}", enc)
+
+
+# C) Otros métodos de AE-Affiliate vistos en la documentación
+print("\n" + "=" * 70 + "\nC) hotproduct.download / featuredpromo / shipping.info\n", flush=True)
+
+
+def prueba(metodo, clave, extra, mostrar=0):
+    base = {"tracking_id": ali.TRACKING_ID, "target_currency": "EUR", "target_language": "ES"}
+    base.update(extra)
+    st, js = ali.llamar(metodo, base)
+    print(f"\\n▶ {metodo} {extra} -> HTTP {st}", flush=True)
+    print("   ", json.dumps(js, ensure_ascii=False)[:700], flush=True)
+    return js
+
+
+# hotproduct.download: ¿devuelve los mismos precios que el Excel del portal?
+enc = {}
+for pag in (1, 2, 3):
+    js = prueba("aliexpress.affiliate.hotproduct.download", "", {"category_id": "509", "page_no": str(pag), "page_size": "50",
+                                                                   "country": "ES", "ship_to_country": "ES"})
+    lst = productos(js, "aliexpress_affiliate_hotproduct_download_response")
+    for p in lst:
+        if str(p.get("product_id")) in EXCEL:
+            enc[str(p.get("product_id"))] = sale(p)
+    if not lst:
+        break
+informe("hotproduct.download categoría 509", enc)
+
+# featuredpromo: lista de promociones y sus productos
+js = prueba("aliexpress.affiliate.featuredpromo.get", "", {})
+try:
+    promos = js["aliexpress_affiliate_featuredpromo_get_response"]["resp_result"]["result"]["promos"]["promo"]
+except Exception:
+    promos = []
+for pr in promos[:6]:
+    nombre = pr.get("promo_name")
+    js2 = prueba("aliexpress.affiliate.featuredpromo.products.get", "", {"promotion_name": nombre, "page_no": "1", "page_size": "50",
+                                                                          "ship_to_country": "ES", "country": "ES"})
+    lst = productos(js2, "aliexpress_affiliate_featuredpromo_products_get_response")
+    enc = {str(p.get("product_id")): sale(p) for p in lst if str(p.get("product_id")) in EXCEL}
+    informe(f"featuredpromo '{nombre}' ({len(lst)} productos)", enc)
+
+# envío: origen, plazo y coste para 3 artículos del Excel
+for pid in ("1005013100133233", "1005012271042998", "1005012950169523"):
+    prueba("aliexpress.affiliate.product.shipping.info.get", "", {"product_id": pid, "ship_to_country": "ES"})
