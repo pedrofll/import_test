@@ -37,7 +37,8 @@ jobs:
       - name: Instalar librerías
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 woocommerce lxml pillow
+          pip install requests beautifulsoup4 woocommerce lxml pillow playwright
+          python -m playwright install --with-deps chromium
 
       - name: Ejecutar importador AliExpress
         env:

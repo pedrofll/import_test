@@ -16,6 +16,7 @@ import time
 from datetime import datetime
 
 import aliexpress_api as ali
+import aliexpress_ficha as ficha
 import phonehouse as ph          # reutiliza WooCommerce, categorías, imágenes y el acortador
 from nombres import nombre_original
 from imagenes_carpeta import url_imagen_carpeta
@@ -27,6 +28,7 @@ MAX_CREAR = int(os.environ.get("ALI_MAX_CREAR", "15") or 15)
 
 FUENTE = "AliExpress"
 ID_IMPORTACION = "AliExpress API"
+MAX_FICHAS = int(os.environ.get("ALI_MAX_FICHAS", "40") or 40)   # fichas que se abren por ejecución
 ENVIADO_DESDE = "España"            # mismo criterio que Tel_china.py para AliExpress (búsqueda con envío a España)
 ENVIADO_DESDE_TG = "🇪🇸 España"
 
@@ -117,6 +119,22 @@ def main():
     por_item = {l["item"]: l for l in propios if l["item"]}
     creados, actualizados, ignorados, ya_existen, saltados_tope, fallidos, precio_raro = [], [], [], [], [], [], []
     vistos_ids = set()
+    rechazados_ficha, fichas_abiertas = [], [0]
+
+    def verificar(r):
+        """True si el precio de la ficha real cuadra con el de la API y el envío es desde España."""
+        if fichas_abiertas[0] >= MAX_FICHAS:
+            rechazados_ficha.append((r['nombre'], 'tope de fichas por ejecución alcanzado'))
+            return False
+        fichas_abiertas[0] += 1
+        c = ficha.comprobar(r['id_item'], r['precio_actual'])
+        print(f"   🔎 ficha: precio {c['precio_ficha']}€ | envío desde {c['origen']} | {'OK' if c['ok'] else 'RECHAZADO: ' + c['motivo']}", flush=True)
+        if c['ok'] and c['origen'] and 'espa' not in c['origen'].lower():
+            c = dict(c, ok=False, motivo=f"envío desde {c['origen']} (no España)")
+            print(f"   ⛔ {c['motivo']}", flush=True)
+        if not c['ok']:
+            rechazados_ficha.append((r['nombre'], c['motivo'] + f" | {r['url_imp']}"))
+        return c['ok']
     cache_categorias = ph.obtener_todas_las_categorias() if MODO_PUBLICAR else []
 
     for r in remotos:
@@ -146,6 +164,9 @@ def main():
                     ignorados.append(r["nombre"])
                     continue
                 print(f"🔄 {'ACTUALIZANDO' if MODO_PUBLICAR else 'ACTUALIZARÍA'}: {r['nombre']} ({', '.join(cambios)})", flush=True)
+                if r["precio_actual"] != p_acf and not verificar(r):
+                    print("   ⛔ NO SE ACTUALIZA: el precio no se pudo confirmar en la ficha", flush=True)
+                    continue
                 if MODO_PUBLICAR:
                     payload = {
                         "regular_price": str(r["precio_original"]),
@@ -191,6 +212,10 @@ def main():
                         print(f"   ⛔ NO SE CREA: precio {r['precio_actual']}€ muy distinto al de la web para el mismo móvil ({_ref}€)", flush=True)
                         precio_raro.append((r["nombre"], r["precio_actual"], _ref))
                         continue
+
+            if not verificar(r):
+                print("   ⛔ NO SE CREA: no supera la comprobación de la ficha", flush=True)
+                continue
 
             if not MODO_PUBLICAR:
                 creados.append(r["nombre"])
@@ -279,6 +304,9 @@ def main():
     print(f"   Descartados por precio muy distinto al de la web: {len(precio_raro)}", flush=True)
     for nombre, pr, ref in precio_raro:
         print(f"   - {nombre}: {pr}€ vs {ref}€ en la web", flush=True)
+    print(f"   Rechazados por la comprobación de la ficha: {len(rechazados_ficha)} (fichas abiertas: {fichas_abiertas[0]})", flush=True)
+    for nombre, motivo in rechazados_ficha:
+        print(f"   - {nombre}: {motivo}", flush=True)
     print(f"e) RETIRADOS: {len(retirados) if MODO_PUBLICAR else len(obsoletos)}", flush=True)
     print(f"f) FALLIDOS: {len(fallidos)}", flush=True)
 
