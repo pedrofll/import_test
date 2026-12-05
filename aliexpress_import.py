@@ -28,6 +28,7 @@ MAX_CREAR = int(os.environ.get("ALI_MAX_CREAR", "15") or 15)
 
 FUENTE = "AliExpress"
 ID_IMPORTACION = "AliExpress API"
+FUENTE_EXCEL = (os.environ.get("ALI_FUENTE", "api").strip().lower() == "excel")   # excel = archivos del portal (precio real)
 MAX_FICHAS = int(os.environ.get("ALI_MAX_FICHAS", "40") or 40)   # fichas que se abren por ejecución
 ENVIADO_DESDE = "España"            # mismo criterio que Tel_china.py para AliExpress (búsqueda con envío a España)
 ENVIADO_DESDE_TG = "🇪🇸 España"
@@ -99,12 +100,17 @@ def cargar_productos_web():
 
 def main():
     print(f"=== IMPORTADOR ALIEXPRESS API — modo {'PUBLICAR' if MODO_PUBLICAR else 'ENSAYO (no escribe nada)'} ===", flush=True)
-    buenos, descartes = ali.obtener_productos()
+    if FUENTE_EXCEL:
+        import aliexpress_excel
+        vistos = aliexpress_excel.cargar_excel()
+        buenos, descartes = ali.filtrar(vistos)
+    else:
+        buenos, descartes = ali.obtener_productos()
     remotos = [_a_registro(v) for v in buenos.values()]
     # Los más vendidos primero (el tope por ejecución se queda con los mejores)
     remotos.sort(key=lambda r: (-(int(r["ventas"] or 0)), r["nombre"]))
     # Enlaces de afiliado cortos con la API de generación de enlaces; si falla se usa el largo de la búsqueda
-    cortos = ali.generar_enlaces([r["url_imp"] for r in remotos])
+    cortos = {} if FUENTE_EXCEL else ali.generar_enlaces([r["url_imp"] for r in remotos])   # el Excel ya trae el enlace corto
     print(f"🔗 Enlaces cortos generados por la API: {len(cortos)} de {len(remotos)}", flush=True)
     for r in remotos:
         if cortos.get(r["url_imp"]):
@@ -123,6 +129,8 @@ def main():
 
     def verificar(r):
         """True si el precio de la ficha real cuadra con el de la API y el envío es desde España."""
+        if FUENTE_EXCEL:      # el precio del Excel del portal ya es el de la ficha: no hace falta abrirla (da captcha)
+            return True
         if fichas_abiertas[0] >= MAX_FICHAS:
             rechazados_ficha.append((r['nombre'], 'tope de fichas por ejecución alcanzado'))
             return False
@@ -288,7 +296,10 @@ def main():
     # --- obsoletos (solo propios) ---
     retirados = []
     obsoletos = [l for l in propios if l["id"] not in vistos_ids]
-    if MODO_PUBLICAR:
+    if FUENTE_EXCEL:
+        print("\n🧹 Con la fuente Excel no se retiran obsoletos (el Excel es una selección parcial).", flush=True)
+        obsoletos = []
+    elif MODO_PUBLICAR:
         retirados = ph.retirar_obsoletos(propios, vistos_ids, len(remotos), lista_completa=True, minimo=10, ratio=0.4)
     elif obsoletos:
         print(f"\n🧹 Retiraría {len(obsoletos)} productos propios que ya no aparecen:", flush=True)

@@ -10,6 +10,13 @@ on:
         options:
           - ensayo
           - publicar
+      fuente:
+        description: "api = búsqueda por API; excel = archivos del portal en aliexpress_excel/ (precio real de la ficha)"
+        type: choice
+        default: excel
+        options:
+          - excel
+          - api
       max_crear:
         description: "Máximo de productos nuevos por ejecución (solo en modo publicar)"
         default: "15"
@@ -37,7 +44,7 @@ jobs:
       - name: Instalar librerías
         run: |
           python -m pip install --upgrade pip
-          pip install requests beautifulsoup4 woocommerce lxml pillow playwright
+          pip install requests beautifulsoup4 woocommerce lxml pillow playwright pandas xlrd openpyxl
           python -m playwright install --with-deps chromium
 
       - name: Ejecutar importador AliExpress
@@ -49,5 +56,6 @@ jobs:
           WP_KEY: ${{ secrets.WP_KEY }}
           WP_SECRET: ${{ secrets.WP_SECRET }}
           ALI_MODO: ${{ inputs.modo }}
+          ALI_FUENTE: ${{ inputs.fuente }}
           ALI_MAX_CREAR: ${{ inputs.max_crear }}
         run: python -u aliexpress_import.py
