@@ -84,7 +84,11 @@ def cargar_productos_web():
                 if item:
                     ajenos[item] = {"id": p["id"], "nombre": p.get("name", ""), "importado_de": meta.get("importado_de", "")}
                 clave = (meta.get("nombre_movil_final", p.get("name", "")).strip().lower(), meta.get("memoria", ""), meta.get("capacidad", ""))
-                AJENOS_CLAVE.setdefault(clave, []).append(meta.get("fuente", "") or meta.get("importado_de", ""))
+                try:
+                    _pr = int(float(meta.get("precio_actual", 0) or 0))
+                except Exception:
+                    _pr = 0
+                AJENOS_CLAVE.setdefault(clave, []).append((meta.get("fuente", "") or meta.get("importado_de", ""), _pr))
         if len(res) < 100:
             break
         page += 1
@@ -111,7 +115,7 @@ def main():
     print(f"📦 En la web con importado_de='{ID_IMPORTACION}': {len(propios)} | AliExpress de otros importadores: {len(ajenos)}", flush=True)
 
     por_item = {l["item"]: l for l in propios if l["item"]}
-    creados, actualizados, ignorados, ya_existen, saltados_tope, fallidos = [], [], [], [], [], []
+    creados, actualizados, ignorados, ya_existen, saltados_tope, fallidos, precio_raro = [], [], [], [], [], [], []
     vistos_ids = set()
     cache_categorias = ph.obtener_todas_las_categorias() if MODO_PUBLICAR else []
 
@@ -178,7 +182,15 @@ def main():
             print(f"   imagen:   {r['img']}", flush=True)
             _iguales = AJENOS_CLAVE.get((r["nombre"].strip().lower(), r["memoria"], r["capacidad"]))
             if _iguales:
-                print(f"   ℹ️ Ya hay en la web el mismo móvil (nombre+memoria+capacidad) de: {', '.join(sorted(set(_iguales)))}", flush=True)
+                print(f"   ℹ️ Ya hay en la web el mismo móvil (nombre+memoria+capacidad) de: "
+                      f"{', '.join(sorted(set(f'{f} {p}€' for f, p in _iguales)))}", flush=True)
+                _precios = sorted(p for _, p in _iguales if p)
+                if _precios:
+                    _ref = _precios[len(_precios) // 2]
+                    if r["precio_actual"] > _ref * ali.RATIO_CARO or r["precio_actual"] < _ref * ali.RATIO_BARATO:
+                        print(f"   ⛔ NO SE CREA: precio {r['precio_actual']}€ muy distinto al de la web para el mismo móvil ({_ref}€)", flush=True)
+                        precio_raro.append((r["nombre"], r["precio_actual"], _ref))
+                        continue
 
             if not MODO_PUBLICAR:
                 creados.append(r["nombre"])
@@ -264,6 +276,9 @@ def main():
     print(f"d) YA EXISTEN POR OTRO IMPORTADOR (no se tocan): {len(ya_existen)}", flush=True)
     for nombre, nombre_web, imp in ya_existen:
         print(f"   - {nombre}  ==  {nombre_web}  [{imp}]", flush=True)
+    print(f"   Descartados por precio muy distinto al de la web: {len(precio_raro)}", flush=True)
+    for nombre, pr, ref in precio_raro:
+        print(f"   - {nombre}: {pr}€ vs {ref}€ en la web", flush=True)
     print(f"e) RETIRADOS: {len(retirados) if MODO_PUBLICAR else len(obsoletos)}", flush=True)
     print(f"f) FALLIDOS: {len(fallidos)}", flush=True)
 
