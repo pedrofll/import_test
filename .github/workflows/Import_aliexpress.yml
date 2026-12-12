@@ -57,5 +57,6 @@ jobs:
           WP_SECRET: ${{ secrets.WP_SECRET }}
           ALI_MODO: ${{ inputs.modo }}
           ALI_FUENTE: ${{ inputs.fuente }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ALI_MAX_CREAR: ${{ inputs.max_crear }}
         run: python -u aliexpress_import.py

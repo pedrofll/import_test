@@ -172,6 +172,9 @@ def main():
                     cambios.append(f'precio_original: {p_orig}€ -> {r["precio_original"]}€')
                 if match["nombre"] != r["nombre"] or match["meta"].get("memoria", "") != r["memoria"]:
                     cambios.append(f'nombre/memoria: {match["nombre"]} {match["meta"].get("memoria","")} -> {r["nombre"]} {r["memoria"]}')
+                img_nueva = url_imagen_carpeta(r["nombre"]) or ""
+                if img_nueva and (match["meta"].get("imagen_producto", "") != img_nueva or not match.get("tiene_foto")):
+                    cambios.append("foto: se pone la de la carpeta imagenes/")
                 if not cambios:
                     ignorados.append(r["nombre"])
                     continue
@@ -192,6 +195,9 @@ def main():
                             {"key": "nombre_movil_final", "value": r["nombre"]},
                         ],
                     }
+                    if img_nueva and (match["meta"].get("imagen_producto", "") != img_nueva or not match.get("tiene_foto")):
+                        payload["images"] = [{"src": img_nueva}]
+                        payload["meta_data"].append({"key": "imagen_producto", "value": img_nueva})
                     wcapi.put(f'products/{match["id"]}', payload)
                 actualizados.append((r["nombre"], cambios))
                 continue
