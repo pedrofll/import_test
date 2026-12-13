@@ -18,6 +18,9 @@ from woocommerce import API
 
 SCRIPT_VERSION = "2026-04-12 hotfix-isgd-external-v5"
 
+# AliExpress ya lo trae el importador del portal (precios verificados con la ficha): aquí se salta.
+FUENTES_EXCLUIDAS = {x.strip().lower() for x in os.environ.get("EXCLUIR_FUENTES", "aliexpress").split(",") if x.strip()}
+
 # --- CONFIGURACIÓN ---
 wcapi = API(
     url=os.environ["WP_URL"],
@@ -1013,6 +1016,8 @@ async def main():
 
         # fuente por dominio
         fuente = detectar_fuente_por_url(url_oferta_sin_acortar)
+        if str(fuente).strip().lower() in FUENTES_EXCLUIDAS:
+            continue
 
         # --- VERIFICACIÓN DE DUPLICADOS / ACTUALIZACIÓN ---
         # Regla estricta:
