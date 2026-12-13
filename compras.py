@@ -736,6 +736,10 @@ def _fmt_precio(v):
 
 _FUENTE_CANON = {"aliexpress": "AliExpress", "aliexpress plaza": "AliExpress"}
 
+# AliExpress ya lo trae el importador del portal (precios verificados con la ficha). Aquí se salta: el precio del listado no es fiable.
+FUENTES_EXCLUIDAS = {x.strip().lower() for x in os.environ.get("EXCLUIR_FUENTES", "aliexpress").split(",") if x.strip()}
+
+
 def _canon_fuente(f):
     """En las filas de la ficha la tienda es 'AliExpress'; en el listado es 'AliExpress Plaza'. Misma tienda; se guarda siempre como 'AliExpress'."""
     f = re.sub(r"\s+", " ", (f or "")).strip()
@@ -966,6 +970,8 @@ def _anadir_ofertas_de_fichas(productos_por_clave, modelos):
                 if huecos <= 0:
                     break
                 fuente = o["fuente"]
+                if (fuente or "").strip().lower() in FUENTES_EXCLUIDAS:
+                    continue
                 clave = f"{nombre}|{ram}|{rom}|{fuente}".lower()
                 if clave in _CLAVES_SOSPECHOSAS:
                     print(f"   ⏭️ {nombre} ({fuente}): el listado ya la rechazó por precio sospechoso. No se importa desde la ficha.", flush=True)
@@ -1196,6 +1202,8 @@ def obtener_datos_remotos():
                     if fuente.lower() == "aliexpress":
                         fuente = "AliExpress"
                     fuente_norm = (fuente or "").strip().lower()
+                    if fuente_norm in FUENTES_EXCLUIDAS:
+                        continue
                     url_importada_sin_afiliado = url_exp
 
                     # Normalización de URL sin parámetros según fuente
@@ -1421,6 +1429,8 @@ def obtener_datos_remotos():
 
                     fuente = (data.get("fuente") or "").strip() or "Tienda"
                     fuente_norm = (fuente or "").strip().lower()
+                    if fuente_norm in FUENTES_EXCLUIDAS:
+                        continue
                     url_importada_sin_afiliado = url_exp
 
                     # Normalización de URL sin parámetros según fuente
