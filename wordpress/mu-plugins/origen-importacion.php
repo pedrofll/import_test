@@ -13,6 +13,7 @@ function odm_origenes() {
         'china'    => array('China',     'chinabay.es'),
         'phone'    => array('Phone House','phonehouse'),
         'samsung'  => array('Samsung',   'samsung.com'),
+        'aliexpress'=> array('AliExpress API', 'AliExpress API'),
     );
 }
 
@@ -163,4 +164,79 @@ add_action('admin_head', function () {
     .wp-list-table th.column-name, .wp-list-table td.column-name { width: 22%; }
     .odm-badge { display:inline-block; padding:5px 12px; border-radius:999px; background:#e8f0fe; color:#1a3d8f; font-size:14px; font-weight:600; line-height:1.2; white-space:nowrap; }
     </style>';
+});
+
+
+/* ---------- Borrar (a la papelera) todos los productos del filtro activo ---------- */
+
+function odm_meta_query_filtro($sel, $st) {
+    $mq = array();
+    $o = odm_origenes();
+    if ($sel !== '' && isset($o[$sel])) {
+        $mq[] = array('key' => 'importado_de', 'value' => $o[$sel][1], 'compare' => 'LIKE');
+    }
+    if ($st !== '') {
+        $mq[] = array('key' => 'fuente', 'value' => $st, 'compare' => '=');
+    }
+    return $mq;
+}
+
+function odm_ids_filtro($sel, $st) {
+    $mq = odm_meta_query_filtro($sel, $st);
+    if (!$mq) { return array(); }
+    return get_posts(array(
+        'post_type' => 'product',
+        'post_status' => array('publish', 'draft', 'pending', 'private'),
+        'fields' => 'ids',
+        'posts_per_page' => -1,
+        'no_found_rows' => true,
+        'meta_query' => $mq,
+    ));
+}
+
+add_action('restrict_manage_posts', function ($post_type) {
+    if ($post_type !== 'product' || !current_user_can('delete_products')) { return; }
+    $sel = isset($_GET['odm_origen']) ? sanitize_key($_GET['odm_origen']) : '';
+    $st = isset($_GET['odm_tienda']) ? sanitize_text_field(wp_unslash($_GET['odm_tienda'])) : '';
+    $o = odm_origenes();
+    if (!isset($o[$sel])) { $sel = ''; }
+    if ($sel === '' && $st === '') { return; }
+    $n = count(odm_ids_filtro($sel, $st));
+    if ($n < 1) { return; }
+    $url = wp_nonce_url(add_query_arg(array('action' => 'odm_borrar_origen', 'odm_origen' => $sel, 'odm_tienda' => $st), admin_url('admin-post.php')), 'odm_borrar_origen');
+    $texto = sprintf('Mover a la papelera los %d productos de este filtro', $n);
+    $aviso = sprintf('Se moverán a la papelera %d productos (se pueden restaurar desde Papelera). ¿Continuar?', $n);
+    printf('<a href="%s" class="button" style="color:#b32d2e;border-color:#b32d2e" onclick="return confirm(%s);">%s</a>', esc_url($url), esc_attr(wp_json_encode($aviso)), esc_html($texto));
+}, 20);
+
+add_action('admin_post_odm_borrar_origen', function () {
+    if (!current_user_can('delete_products')) { wp_die('No tienes permiso.'); }
+    check_admin_referer('odm_borrar_origen');
+    $sel = isset($_GET['odm_origen']) ? sanitize_key($_GET['odm_origen']) : '';
+    $st = isset($_GET['odm_tienda']) ? sanitize_text_field(wp_unslash($_GET['odm_tienda'])) : '';
+    $o = odm_origenes();
+    if (!isset($o[$sel])) { $sel = ''; }
+    if ($sel === '' && $st === '') { wp_die('Falta el filtro.'); }
+    if (function_exists('set_time_limit')) { @set_time_limit(60); }
+    $ids = odm_ids_filtro($sel, $st);
+    $hechos = isset($_GET['odm_hechos']) ? (int) $_GET['odm_hechos'] : 0;
+    $t0 = microtime(true);
+    $n = 0;
+    foreach ($ids as $id) {
+        if ((microtime(true) - $t0) > 15) { break; }
+        if (wp_trash_post($id)) { $n++; }
+    }
+    $hechos += $n;
+    if ($n > 0 && count($ids) > $n) {
+        // Quedan más: se vuelve a llamar a sí mismo hasta terminar.
+        wp_safe_redirect(add_query_arg('odm_hechos', $hechos));
+        exit;
+    }
+    wp_safe_redirect(add_query_arg(array('post_type' => 'product', 'odm_borrados' => $hechos), admin_url('edit.php')));
+    exit;
+});
+
+add_action('admin_notices', function () {
+    if (!isset($_GET['odm_borrados'])) { return; }
+    printf('<div class="notice notice-success is-dismissible"><p>%d productos movidos a la papelera.</p></div>', (int) $_GET['odm_borrados']);
 });
