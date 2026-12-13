@@ -4,7 +4,20 @@ on:
   workflow_dispatch:
     inputs:
       origen:
-        description: "Texto del origen (campo importado_de). Ej: comprasmartphone, Telegram_Chinabay, AliExpress API. Vacío = solo lista los orígenes."
+        description: "Origen a borrar (elige uno de la lista)"
+        required: true
+        type: choice
+        options:
+          - "(solo listar orígenes, no borra)"
+          - tradingshenzhen.com
+          - Telegram_Chinabay
+          - chinabay.es
+          - AliExpress API
+          - samsung.com
+          - comprasmart
+        default: "(solo listar orígenes, no borra)"
+      origen_otro:
+        description: "Opcional: otro origen escrito a mano (si lo rellenas, manda sobre la lista)"
         required: false
         default: ""
       modo:
@@ -53,7 +66,16 @@ jobs:
           WP_URL: ${{ secrets.WP_URL }}
           WP_KEY: ${{ secrets.WP_KEY }}
           WP_SECRET: ${{ secrets.WP_SECRET }}
-          LIM_ORIGEN: ${{ inputs.origen }}
+          LIM_ORIGEN_LISTA: ${{ inputs.origen }}
+          LIM_ORIGEN_OTRO: ${{ inputs.origen_otro }}
           LIM_MODO: ${{ inputs.modo }}
           LIM_CONFIRMAR: ${{ inputs.confirmar }}
-        run: python -u limpiar_origen.py
+        run: |
+          if [ -n "$LIM_ORIGEN_OTRO" ]; then
+            export LIM_ORIGEN="$LIM_ORIGEN_OTRO"
+          elif [[ "$LIM_ORIGEN_LISTA" == "(solo listar"* ]]; then
+            export LIM_ORIGEN=""
+          else
+            export LIM_ORIGEN="$LIM_ORIGEN_LISTA"
+          fi
+          python -u limpiar_origen.py
