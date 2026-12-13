@@ -68,6 +68,13 @@ def _norm_import_id(v: str) -> str:
 
 
 ID_IMPORTACION_NORM = _norm_import_id(ID_IMPORTACION)
+
+# Solo se importa del catálogo /telefonos: los primeros N modelos (los que salen antes de "Cargar más"),
+# leyendo las tiendas de la ficha de cada uno. Con COMPRAS_SOLO_TELEFONOS=0 vuelve el funcionamiento anterior (/ofertas y marcas).
+SOLO_TELEFONOS = os.environ.get("COMPRAS_SOLO_TELEFONOS", "1").strip() != "0"
+MAX_MODELOS = int(os.environ.get("COMPRAS_MAX_MODELOS", "24") or 24)
+if SOLO_TELEFONOS:
+    URLS_PAGINAS = [f"{BASE_URL}/telefonos"]
 ID_AFILIADO_ALIEXPRESS = os.environ.get("AFF_ALIEXPRESS", "")
 
 def _unir_aff(url, aff):
@@ -1121,9 +1128,14 @@ def obtener_datos_remotos():
             soup = BeautifulSoup(html_pagina, "lxml")
             items = soup.select("ul.grid li")
             print(f"✅ Items detectados: {len(items)}")
+            _n_modelos = 0
             for _it in items:
+                if SOLO_TELEFONOS and _n_modelos >= MAX_MODELOS:
+                    break
                 try:
                     _a = _it.select_one("a[href^='/telefonos/']")
+                    if _a is not None:
+                        _n_modelos += 1      # cuenta las tarjetas del catálogo en orden, también las que luego se descartan
                     _p = _a.select_one("p.font-bold") if _a else None
                     if _a is not None and _p is not None:
                         _nom = _normalizar_nombre(_p.get_text(strip=True))
@@ -1136,6 +1148,10 @@ def obtener_datos_remotos():
                             modelos_fichas.setdefault(urllib.parse.urljoin(url_listado, _a["href"]), (_nom, _src))
                 except Exception:
                     continue
+
+            if SOLO_TELEFONOS:
+                print(f"✅ Catálogo /telefonos: {_n_modelos} tarjetas leídas; se usarán las tiendas de {len(modelos_fichas)} modelos (tope {MAX_MODELOS}; se saltan tablets y marcas excluidas).", flush=True)
+                continue
 
             # Fallback Next.js: si el HTML no trae <li> (hidrata por JS), sacamos datos de __NEXT_DATA__
             items_json = []
@@ -1513,7 +1529,7 @@ def obtener_datos_remotos():
             continue
 
     try:
-        for _u, _v in _modelos_de_marcas().items():
+        for _u, _v in (_modelos_de_marcas().items() if not SOLO_TELEFONOS else []):
             modelos_fichas.setdefault(_u, _v)
     except Exception as e:
         print(f"⚠️ No se pudieron leer las páginas de marca: {type(e).__name__}: {str(e)[:120]}", flush=True)
