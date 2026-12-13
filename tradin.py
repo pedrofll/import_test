@@ -434,6 +434,33 @@ def obtener_datos_remotos():
                 det_soup = BeautifulSoup(_html, 'html.parser')
                 img = det_soup.find("meta", property="og:image")["content"] if det_soup.find("meta", property="og:image") else ""
 
+                # El precio de la ficha manda sobre el de la tarjeta del listado (la tarjeta a veces va desfasada).
+                try:
+                    _pf_txt, _pf_attr = "", ""
+                    _el_pf = det_soup.select_one(".product-prices .current-price .price, .current-price-value, .current-price .price, .product-price .price")
+                    if _el_pf:
+                        _pf_txt = _el_pf.get_text(strip=True)
+                        _pf_attr = _el_pf.get("content", "") or ""
+                    _meta_pf = det_soup.find("meta", property="product:price:amount")
+                    _pf = 0
+                    if _pf_txt and "$" not in _pf_txt:
+                        _pf = _parse_precio(_pf_txt)
+                    elif _pf_attr:
+                        _pf = int(float(_pf_attr))
+                    elif _meta_pf and _meta_pf.get("content") and not _pf_txt:
+                        _cur = det_soup.find("meta", property="product:price:currency")
+                        if not _cur or (_cur.get("content", "").upper() == "EUR"):
+                            _pf = int(float(_meta_pf["content"]))
+                    if _pf and _pf != p_act:
+                        print(f"   💶 PRECIO FICHA ≠ TARJETA: tarjeta {p_act}€ · ficha {_pf}€ -> se usa el de la ficha ({nombre})", flush=True)
+                        p_act = _pf
+                        if p_reg < p_act:
+                            p_reg = p_act
+                    elif not _pf:
+                        print(f"   ⚠️ No se pudo leer el precio de la ficha ({nombre}); se usa el de la tarjeta {p_act}€", flush=True)
+                except Exception as _e:
+                    print(f"   ⚠️ Error leyendo precio de ficha ({nombre}): {type(_e).__name__}", flush=True)
+
                 avail_tag = det_soup.select_one("#product-availability, .product-quantities")
                 stock_txt = avail_tag.get_text().strip() if avail_tag else det_soup.get_text()
                 match_stock = re.search(r'(\d+)', stock_txt)
