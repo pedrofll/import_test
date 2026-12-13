@@ -1,0 +1,63 @@
+name: Auditoría de precios (solo lectura)
+
+on:
+  workflow_dispatch:
+    inputs:
+      solo:
+        description: "Solo estas tiendas (vacío = todas). Ej: Amazon,Carrefour"
+        required: false
+        default: ""
+      max:
+        description: "Máximo de productos a revisar (0 = todos)"
+        required: false
+        default: "0"
+      excluir:
+        description: "Importadores a saltar"
+        required: false
+        default: "Telegram_Chinabay,tradingshenzhen"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 'auditoria-precios'
+  cancel-in-progress: false
+
+jobs:
+  auditar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar librerías
+        run: pip install requests beautifulsoup4 woocommerce lxml
+
+      - name: Comprobar claves de WooCommerce
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_KEY: ${{ secrets.WP_KEY }}
+          WP_SECRET: ${{ secrets.WP_SECRET }}
+        run: python wc_check.py
+
+      - name: Auditar precios
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_KEY: ${{ secrets.WP_KEY }}
+          WP_SECRET: ${{ secrets.WP_SECRET }}
+          AUD_SOLO: ${{ inputs.solo }}
+          AUD_MAX: ${{ inputs.max }}
+          AUD_EXCLUIR: ${{ inputs.excluir }}
+        run: python -u auditar_precios.py
+
+      - name: Guardar el informe (CSV)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auditoria_precios
+          path: auditoria_precios.csv
+          if-no-files-found: ignore
