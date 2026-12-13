@@ -1,0 +1,59 @@
+name: Limpiar origen (borrar productos importados)
+
+on:
+  workflow_dispatch:
+    inputs:
+      origen:
+        description: "Texto del origen (campo importado_de). Ej: comprasmartphone, Telegram_Chinabay, AliExpress API. Vacío = solo lista los orígenes."
+        required: false
+        default: ""
+      modo:
+        description: "papelera (se puede restaurar) o definitivo (no se puede deshacer)"
+        required: true
+        type: choice
+        options:
+          - papelera
+          - definitivo
+        default: papelera
+      confirmar:
+        description: "Escribe BORRAR para que borre de verdad (si no, solo muestra lo que borraría)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 'limpiar-origen'
+  cancel-in-progress: false
+
+jobs:
+  limpiar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar librerías
+        run: pip install requests woocommerce
+
+      - name: Comprobar claves de WooCommerce
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_KEY: ${{ secrets.WP_KEY }}
+          WP_SECRET: ${{ secrets.WP_SECRET }}
+        run: python wc_check.py
+
+      - name: Limpiar origen
+        env:
+          WP_URL: ${{ secrets.WP_URL }}
+          WP_KEY: ${{ secrets.WP_KEY }}
+          WP_SECRET: ${{ secrets.WP_SECRET }}
+          LIM_ORIGEN: ${{ inputs.origen }}
+          LIM_MODO: ${{ inputs.modo }}
+          LIM_CONFIRMAR: ${{ inputs.confirmar }}
+        run: python -u limpiar_origen.py
