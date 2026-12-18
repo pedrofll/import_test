@@ -715,7 +715,7 @@ def _limpiar_enlace_tienda(url, fuente):
 #  El listado /ofertas solo trae 1-2 tiendas por modelo; la ficha trae todas, cada una con su enlace.
 # ---------------------------------------------------------------------------
 MAX_OFERTAS_POR_VARIANTE = 5
-OBSOLETO_TRAS_AUSENCIAS = 2   # ejecuciones seguidas sin aparecer antes de retirar una oferta (1 = retirar a la primera)
+OBSOLETO_TRAS_AUSENCIAS = int(os.environ.get("COMPRAS_OBSOLETO_TRAS_AUSENCIAS", "1") or 1)   # ejecuciones seguidas sin ninguna oferta antes de retirar el producto
 _CLAVES_SOSPECHOSAS = set()   # ofertas que hoy vienen con un precio absurdo: si ya estaban en la web, se retiran a la primera
 _REFS_SOSPECHOSAS = {}   # 'nombre|ram|rom' -> precio anterior (tachado) de una tarjeta rechazada por precio absurdo; sirve de referencia al leer la ficha
 _FICHAS_FALLIDAS = set()   # modelos cuya ficha no se pudo leer hoy: no se retiran sus productos como obsoletos
@@ -1538,12 +1538,113 @@ def obtener_datos_remotos():
     except Exception as e:
         print(f"⚠️ No se pudieron añadir ofertas desde las fichas: {type(e).__name__}: {str(e)[:120]}", flush=True)
     _cerrar_navegador()
+    productos_lista = _agrupar_ofertas_por_variante(productos_por_clave.values())
+    print(f"📦 Agrupación por modelo y variante: {len(productos_por_clave)} ofertas de tienda -> {len(productos_lista)} productos únicos", flush=True)
+    for _g in productos_lista:
+        _tiendas_str = ", ".join(f"{o['tienda']} ({o['precio']} €)" for o in _g["ofertas_tiendas"])
+        print(f"   • {_g['nombre']} {_g['ram']}/{_g['rom']} -> Desde {_g['p_act']} € [{len(_g['ofertas_tiendas'])} tiendas: {_tiendas_str}]", flush=True)
+
+    return productos_lista
+
+def _precio_num(v):
+    try:
+        return float(str(v).replace(",", "."))
+    except (TypeError, ValueError):
+        return float("inf")
+
+def _construir_oferta_dict(o):
+    p_act = str(o.get("p_act") or "")
+    p_reg = str(o.get("p_reg") or p_act)
+    if _precio_num(p_reg) < _precio_num(p_act):
+        p_reg = p_act
+    return {
+        "tienda": str(o.get("fuente") or "").strip(),
+        "precio": p_act,
+        "precio_anterior": p_reg,
+        "cupon": str(o.get("cup") or "OFERTA PROMO"),
+        "url_venta": str(o.get("url_oferta") or ""),
+        "url_venta_larga": str(o.get("url_sin_acortar_con_mi_afiliado") or ""),
+        "url_importada": str(o.get("url_imp") or ""),
+        "url_limpia": str(o.get("url_importada_sin_afiliado") or ""),
+        "enviado_desde": str(o.get("enviado_desde") or ""),
+        "version": str(o.get("ver") or ""),
+    }
+
+def _serializar_ofertas(ofertas):
+    return json.dumps(ofertas, ensure_ascii=False, separators=(",", ":"))
+
+def _parsear_ofertas_meta(raw):
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+def _estabilizar_enlaces_ofertas(ofertas_nuevas, prev_json):
+    """Reutiliza el enlace acortado previo cuando url_venta_larga no ha cambiado.
+    Evita que is.gd devuelva un slug distinto cada día y dispare PUT innecesarios."""
+    prev_short = {}
+    for item in _parsear_ofertas_meta(prev_json):
+        if not isinstance(item, dict):
+            continue
+        larga = str(item.get("url_venta_larga") or "").strip()
+        corta = str(item.get("url_venta") or "").strip()
+        if larga and corta and (corta.startswith("https://is.gd/") or corta.startswith("https://www.amazon.")):
+            prev_short[larga] = corta
+    estables = []
+    for item in ofertas_nuevas:
+        copia = dict(item)
+        larga = str(copia.get("url_venta_larga") or "").strip()
+        if larga and larga in prev_short:
+            copia["url_venta"] = prev_short[larga]
+        estables.append(copia)
+    return estables, _serializar_ofertas(estables)
+
+def _agrupar_ofertas_por_variante(lista_por_tienda):
+    """Agrupa las ofertas por (modelo + memoria + capacidad), sin la tienda en la clave.
+    Devuelve un producto por grupo con precio_actual igual a la oferta más barata y
+    la lista ordenada de tiendas en 'ofertas_tiendas'."""
+    grupos = {}
+    for p in lista_por_tienda:
+        k = (clave_nombre(p.get("nombre", "")), str(p.get("ram", "")).strip().lower(), str(p.get("rom", "")).strip().lower())
+        grupos.setdefault(k, []).append(p)
+
     productos_lista = []
-    for p in productos_por_clave.values():
-        paginas = p.get("paginas_origen")
-        if isinstance(paginas, set):
-            p["paginas_origen"] = ",".join(sorted(paginas))
-        productos_lista.append(p)
+    for _, items in grupos.items():
+        # Una oferta por tienda dentro de la variante: si se repitiera, se queda la más barata.
+        por_tienda = {}
+        for o in items:
+            tk = _tienda_clave(o.get("fuente", ""))
+            if tk not in por_tienda or _precio_num(o.get("p_act")) < _precio_num(por_tienda[tk].get("p_act")):
+                por_tienda[tk] = o
+
+        ofertas_ord = sorted(por_tienda.values(), key=lambda x: (_precio_num(x.get("p_act")), str(x.get("fuente", "")).lower()))
+        if not ofertas_ord:
+            continue
+
+        mejor = dict(ofertas_ord[0])
+        if _precio_num(mejor.get("p_reg")) < _precio_num(mejor.get("p_act")):
+            mejor["p_reg"] = mejor["p_act"]
+
+        if not mejor.get("imagen"):
+            mejor["imagen"] = next((o.get("imagen") for o in ofertas_ord if o.get("imagen")), "")
+
+        paginas_set = set()
+        for o in ofertas_ord:
+            pg = o.get("paginas_origen")
+            if isinstance(pg, set):
+                paginas_set.update(pg)
+            elif isinstance(pg, str) and pg:
+                paginas_set.update(x.strip() for x in pg.split(",") if x.strip())
+        mejor["paginas_origen"] = ",".join(sorted(paginas_set))
+
+        ofertas_tiendas = [_construir_oferta_dict(o) for o in ofertas_ord]
+        mejor["ofertas_tiendas"] = ofertas_tiendas
+        mejor["ofertas_tiendas_json"] = _serializar_ofertas(ofertas_tiendas)
+        mejor["num_tiendas"] = len(ofertas_tiendas)
+        productos_lista.append(mejor)
 
     return productos_lista
 
@@ -1610,13 +1711,18 @@ def sincronizar(remotos):
         meta = {m['key']: str(m['value']) for m in local.get('meta_data', [])}
         
         match_remoto = next((r for r in remotos if clave_nombre(r['nombre']) == clave_nombre(local['name']) and 
-                             str(r['ram']).lower() == str(meta.get('memoria')).lower() and 
-                             str(r['rom']).lower() == str(meta.get('capacidad')).lower() and 
-                             str(r['fuente']).lower() == str(meta.get('fuente')).lower()), None)
+                             str(r['ram']).lower() == str(meta.get('memoria', '')).lower() and 
+                             str(r['rom']).lower() == str(meta.get('capacidad', '')).lower()), None)
         
         if match_remoto:
             cambios = []
             update_data = {"meta_data": []}
+            ofertas_estables, ofertas_json = _estabilizar_enlaces_ofertas(
+                match_remoto.get('ofertas_tiendas') or [], meta.get('ofertas_tiendas', '')
+            )
+            if ofertas_estables and ofertas_estables[0].get('url_venta'):
+                match_remoto['url_oferta'] = ofertas_estables[0]['url_venta']
+
             if _unescape(str(local.get('name', ''))) != match_remoto['nombre']:
                 cambios.append(f"nombre ({local.get('name')} -> {match_remoto['nombre']})")
                 update_data["name"] = match_remoto['nombre']
@@ -1657,6 +1763,14 @@ def sincronizar(remotos):
             except Exception:
                 pass
 
+            if str(match_remoto.get('fuente') or '') != meta.get('fuente', ''):
+                cambios.append(f"fuente ({meta.get('fuente')} -> {match_remoto['fuente']})")
+                update_data["meta_data"].append({"key": "fuente", "value": str(match_remoto['fuente'])})
+
+            if str(match_remoto.get('ver') or '') and str(match_remoto.get('ver')) != meta.get('version', ''):
+                cambios.append(f"version ({meta.get('version')} -> {match_remoto['ver']})")
+                update_data["meta_data"].append({"key": "version", "value": str(match_remoto['ver'])})
+
             _enl = False
             for _campo in ("url_importada_sin_afiliado", "url_sin_acortar_con_mi_afiliado"):
                 _nuevo = str(match_remoto.get(_campo) or "")
@@ -1678,6 +1792,7 @@ def sincronizar(remotos):
             if _enl:
                 update_data["meta_data"].append({"key": "url_oferta", "value": match_remoto['url_oferta']})
                 update_data["meta_data"].append({"key": "url_oferta_sin_acortar", "value": match_remoto['url_exp']})
+                update_data["meta_data"].append({"key": "enlace_de_compra_importado", "value": match_remoto['url_imp']})
 
             _cup = str(match_remoto.get('cup') or "")
             if _cup and _cup != meta.get('codigo_de_descuento', ''):
@@ -1695,6 +1810,16 @@ def sincronizar(remotos):
             if match_remoto['enviado_desde_tg'] != meta.get('enviado_desde_tg'):
                 cambios.append(f"enviado_desde_tg ({meta.get('enviado_desde_tg')} -> {match_remoto['enviado_desde_tg']})")
                 update_data["meta_data"].append({"key": "enviado_desde_tg", "value": match_remoto['enviado_desde_tg']})
+
+            if ofertas_json != meta.get('ofertas_tiendas', ''):
+                _prev_n = len(_parsear_ofertas_meta(meta.get('ofertas_tiendas', '')))
+                _new_n = len(ofertas_estables)
+                if _prev_n != _new_n:
+                    cambios.append(f"ofertas_tiendas ({_prev_n} -> {_new_n} tiendas)")
+                else:
+                    cambios.append(f"ofertas_tiendas ({_new_n} tiendas actualizadas)")
+                update_data["meta_data"].append({"key": "ofertas_tiendas", "value": ofertas_json})
+                update_data["meta_data"].append({"key": "num_tiendas", "value": str(_new_n)})
             
             if cambios:
                 wcapi.put(f"products/{local['id']}", update_data)
@@ -1725,13 +1850,11 @@ def sincronizar(remotos):
                         _aus = int(_m.get('ausente_runs') or 0) + 1
                     except ValueError:
                         _aus = 1
-                    _kl = f"{local['name']}|{_m.get('memoria','')}|{_m.get('capacidad','')}|{_m.get('fuente','')}".lower()
-                    if _kl in _CLAVES_SOSPECHOSAS:
+                    _pref_var = f"{local['name']}|{_m.get('memoria','')}|{_m.get('capacidad','')}|".lower()
+                    if any(k.startswith(_pref_var) for k in _CLAVES_SOSPECHOSAS):
                         _aus = OBSOLETO_TRAS_AUSENCIAS        # precio absurdo: no se espera un día más
                         print(f"   🚫 Hoy llega con un precio sospechoso: se retira ya -> {local['name']} (ID: {local['id']})")
                     if _aus < OBSOLETO_TRAS_AUSENCIAS:
-                        # La ficha solo enseña las 5 tiendas más baratas: una oferta puede salir y volver al día siguiente.
-                        # Esperar evita borrar y recrear (otro ID, otro enlace) y volver a anunciarla en Telegram/Facebook.
                         wcapi.put(f"products/{local['id']}", {"meta_data": [{"key": "ausente_runs", "value": str(_aus)}]})
                         print(f"⏳ Hoy no aparece ({_aus}/{OBSOLETO_TRAS_AUSENCIAS}); se retirará si mañana tampoco -> {local['name']} (ID: {local['id']})")
                         summary_ignorados.append({"nombre": local['name'], "id": local['id']})
@@ -1743,12 +1866,14 @@ def sincronizar(remotos):
                     print(f"   ⚠️ No se pudo retirar ID {local['id']}: {type(e).__name__}", flush=True)
 
     for p in remotos:
-        _k = (_nombre_clave(p['nombre']), _gb(p['ram']), _gb(p['rom']), _tienda_clave(p['fuente']))
-        if _k in otros_idx:
-            _id_o, _org_o = otros_idx[_k]
-            print(f"    ⏭️ {p['nombre']} {p['ram']}/{p['rom']} en {p['fuente']} ya existe en la web ({_org_o}, ID: {_id_o}). No se duplica.", flush=True)
-            summary_ignorados.append({"nombre": p['nombre'], "id": _id_o})
-            continue
+        _ofertas_p = p.get('ofertas_tiendas') or []
+        if len(_ofertas_p) <= 1:
+            _k = (_nombre_clave(p['nombre']), _gb(p['ram']), _gb(p['rom']), _tienda_clave(p['fuente']))
+            if _k in otros_idx:
+                _id_o, _org_o = otros_idx[_k]
+                print(f"    ⏭️ {p['nombre']} {p['ram']}/{p['rom']} en {p['fuente']} ya existe en la web ({_org_o}, ID: {_id_o}). No se duplica.", flush=True)
+                summary_ignorados.append({"nombre": p['nombre'], "id": _id_o})
+                continue
         try:
             id_cat_padre, id_cat_hijo, _ = resolver_jerarquia(p['nombre'], cache_categorias)
         except Exception as e:
@@ -1774,7 +1899,9 @@ def sincronizar(remotos):
                 {"key": "url_sin_acortar_con_mi_afiliado", "value": p['url_sin_acortar_con_mi_afiliado']},
                 {"key": "url_oferta", "value": p['url_oferta']},
                 {"key": "enviado_desde", "value": p['enviado_desde']},
-                {"key": "enviado_desde_tg", "value": p['enviado_desde_tg']}
+                {"key": "enviado_desde_tg", "value": p['enviado_desde_tg']},
+                {"key": "ofertas_tiendas", "value": p.get('ofertas_tiendas_json', '[]')},
+                {"key": "num_tiendas", "value": str(len(_ofertas_p))}
             ]
         }
         if not p['imagen']:

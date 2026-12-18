@@ -212,9 +212,31 @@ def cargar_productos():
         for p in res:
             meta = {m["key"]: str(m.get("value", "")) for m in p.get("meta_data", [])}
             imp = meta.get("importado_de", "")
-            fuente = meta.get("fuente", "")
             if any(x in imp.lower() for x in EXCLUIR):
                 continue
+            ofertas_raw = meta.get("ofertas_tiendas", "")
+            ofertas = []
+            if ofertas_raw:
+                try:
+                    parsed = json.loads(ofertas_raw)
+                    if isinstance(parsed, list):
+                        ofertas = [o for o in parsed if isinstance(o, dict) and o.get("tienda")]
+                except Exception:
+                    ofertas = []
+            if ofertas:
+                for o in ofertas:
+                    fuente = str(o.get("tienda", "")).strip()
+                    if SOLO and fuente.lower() not in SOLO:
+                        continue
+                    url = o.get("url_limpia") or o.get("url_importada") or ""
+                    try:
+                        pw = float(str(o.get("precio") or 0).replace(",", "."))
+                    except ValueError:
+                        pw = 0
+                    out.append({"id": p["id"], "nombre": p.get("name", ""), "fuente": fuente, "importado_de": imp[:40],
+                                "precio_web": pw, "url": url, "enlace": p.get("permalink", "")})
+                continue
+            fuente = meta.get("fuente", "")
             if SOLO and fuente.lower() not in SOLO:
                 continue
             url = meta.get("url_importada_sin_afiliado") or meta.get("enlace_de_compra_importado") or ""
