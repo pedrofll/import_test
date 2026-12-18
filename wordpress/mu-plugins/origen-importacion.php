@@ -24,10 +24,48 @@ function odm_etiqueta_origen($valor) {
     return $valor !== '' ? $valor : '—';
 }
 
+function odm_ofertas_tiendas($post_id) {
+    $raw = get_post_meta($post_id, 'ofertas_tiendas', true);
+    if (!is_string($raw) || $raw === '') { return array(); }
+    $data = json_decode($raw, true);
+    if (!is_array($data)) { return array(); }
+    $validas = array();
+    foreach ($data as $item) {
+        if (is_array($item) && !empty($item['tienda'])) {
+            $validas[] = $item;
+        }
+    }
+    return $validas;
+}
+
+function odm_meta_query_tienda($st) {
+    return array(
+        'relation' => 'OR',
+        array('key' => 'fuente', 'value' => $st, 'compare' => '='),
+        array('key' => 'tiendas_ofertas', 'value' => '|' . $st . '|', 'compare' => 'LIKE'),
+        array('key' => 'ofertas_tiendas', 'value' => '"tienda":"' . $st . '"', 'compare' => 'LIKE'),
+    );
+}
+
 function odm_tiendas() {
     global $wpdb;
-    $r = $wpdb->get_col("SELECT DISTINCT pm.meta_value FROM {$wpdb->postmeta} pm JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = 'fuente' AND pm.meta_value <> '' AND p.post_type = 'product' AND p.post_status IN ('publish','draft','pending','private') ORDER BY pm.meta_value");
-    return is_array($r) ? $r : array();
+    $r = $wpdb->get_col("SELECT DISTINCT pm.meta_value FROM {$wpdb->postmeta} pm JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = 'fuente' AND pm.meta_value <> '' AND p.post_type = 'product' AND p.post_status IN ('publish','draft','pending','private')");
+    $tiendas = is_array($r) ? $r : array();
+    $jsons = $wpdb->get_col("SELECT pm.meta_value FROM {$wpdb->postmeta} pm JOIN {$wpdb->posts} p ON p.ID = pm.post_id WHERE pm.meta_key = 'ofertas_tiendas' AND pm.meta_value <> '' AND p.post_type = 'product' AND p.post_status IN ('publish','draft','pending','private')");
+    if (is_array($jsons)) {
+        foreach ($jsons as $raw) {
+            $arr = json_decode($raw, true);
+            if (!is_array($arr)) { continue; }
+            foreach ($arr as $o) {
+                if (is_array($o) && !empty($o['tienda'])) {
+                    $tiendas[] = (string) $o['tienda'];
+                }
+            }
+        }
+    }
+    $tiendas = array_values(array_unique(array_filter(array_map('trim', $tiendas))));
+    natcasesort($tiendas);
+    return array_values($tiendas);
 }
 
 add_filter('manage_edit-product_columns', function ($cols) {
@@ -59,6 +97,27 @@ add_action('manage_product_posts_custom_column', function ($col, $post_id) {
         return;
     }
     if ($col === 'odm_tienda') {
+        $ofertas = odm_ofertas_tiendas($post_id);
+        if (count($ofertas) > 1) {
+            $nombres = array();
+            $tooltip = array();
+            foreach ($ofertas as $o) {
+                $n = trim((string) $o['tienda']);
+                if ($n !== '' && !in_array($n, $nombres, true)) { $nombres[] = $n; }
+                $pr = isset($o['precio']) ? trim((string) $o['precio']) : '';
+                $tooltip[] = $pr !== '' ? ($n . ': ' . $pr . ' €') : $n;
+            }
+            $principal = $nombres ? $nombres[0] : (string) get_post_meta($post_id, 'fuente', true);
+            $otras = array_slice($nombres, 1);
+            echo '<span title="' . esc_attr(implode(' | ', $tooltip)) . '">';
+            echo '<strong>' . esc_html($principal !== '' ? $principal : '—') . '</strong>';
+            echo ' <span class="odm-stores-count">(' . count($ofertas) . ' tiendas)</span>';
+            if ($otras) {
+                echo '<br><small class="odm-stores-list">' . esc_html(implode(', ', $otras)) . '</small>';
+            }
+            echo '</span>';
+            return;
+        }
         $t = (string) get_post_meta($post_id, 'fuente', true);
         echo '<strong>' . esc_html($t !== '' ? $t : '—') . '</strong>';
         return;
@@ -69,6 +128,10 @@ add_action('manage_product_posts_custom_column', function ($col, $post_id) {
         $txt = preg_replace('#^https?://#', '', $u);
         if (strlen($txt) > 28) { $txt = substr($txt, 0, 27) . '…'; }
         echo '<a href="' . esc_url($u) . '" target="_blank" rel="noopener">' . esc_html($txt) . '</a>';
+        $ofertas = odm_ofertas_tiendas($post_id);
+        if (count($ofertas) > 1) {
+            echo '<br><small class="odm-stores-list">+' . (count($ofertas) - 1) . ' ofertas en ficha</small>';
+        }
         return;
     }
     if ($col === 'odm_enlace_imp') {
@@ -89,7 +152,9 @@ add_action('manage_product_posts_custom_column', function ($col, $post_id) {
             echo $reg !== '' ? wp_kses_post(wc_price($reg)) : '—';
         } else {
             $of = ($sale !== '') ? $sale : $p->get_price();
-            echo $of !== '' ? '<strong>' . wp_kses_post(wc_price($of)) . '</strong>' : '—';
+            $ofertas = odm_ofertas_tiendas($post_id);
+            $pref = count($ofertas) > 1 ? 'Desde ' : '';
+            echo $of !== '' ? '<strong>' . esc_html($pref) . wp_kses_post(wc_price($of)) . '</strong>' : '—';
         }
         return;
     }
@@ -141,7 +206,7 @@ add_action('pre_get_posts', function ($q) {
     }
     $st = isset($_GET['odm_tienda']) ? sanitize_text_field(wp_unslash($_GET['odm_tienda'])) : '';
     if ($st !== '') {
-        $mq[] = array('key' => 'fuente', 'value' => $st, 'compare' => '=');
+        $mq[] = odm_meta_query_tienda($st);
     }
     if ($mq) { $q->set('meta_query', $mq); }
     $ob = $q->get('orderby');
@@ -156,7 +221,9 @@ add_action('admin_head', function () {
     if ($pagenow !== 'edit.php' || (isset($_GET['post_type']) ? $_GET['post_type'] : '') !== 'product') { return; }
     echo '<style>
     .wp-list-table th.column-odm_origen, .wp-list-table td.column-odm_origen { width: 130px; white-space: nowrap; }
-    .wp-list-table th.column-odm_tienda, .wp-list-table td.column-odm_tienda { width: 120px; white-space: nowrap; font-size: 14px; }
+    .wp-list-table th.column-odm_tienda, .wp-list-table td.column-odm_tienda { width: 175px; white-space: normal; font-size: 14px; }
+    .odm-stores-count { color: #1a3d8f; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .odm-stores-list { color: #646970; font-size: 12px; line-height: 1.3; }
     .wp-list-table th.column-odm_vista, .wp-list-table td.column-odm_vista { width: 120px; white-space: nowrap; font-size: 14px; }
     .wp-list-table th.column-odm_enlace_imp, .wp-list-table td.column-odm_enlace_imp { width: 200px; white-space: nowrap; font-size: 14px; }
     .wp-list-table th.column-odm_enlace, .wp-list-table td.column-odm_enlace { width: 200px; white-space: nowrap; font-size: 14px; }
@@ -176,7 +243,7 @@ function odm_meta_query_filtro($sel, $st) {
         $mq[] = array('key' => 'importado_de', 'value' => $o[$sel][1], 'compare' => 'LIKE');
     }
     if ($st !== '') {
-        $mq[] = array('key' => 'fuente', 'value' => $st, 'compare' => '=');
+        $mq[] = odm_meta_query_tienda($st);
     }
     return $mq;
 }
