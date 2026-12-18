@@ -1613,10 +1613,14 @@ def _estabilizar_enlaces_ofertas(ofertas_nuevas, prev_json):
 def _es_amazon_fuente(fuente):
     return (fuente or "").strip().lower() == "amazon"
 
+# 0 = incluir Amazon en el orden normal de precios (mostrar precio de Amazon en tarjeta y tabla)
+# 1 = relegar Amazon al final y usar el precio más barato no-Amazon como precio de tarjeta
+OCULTAR_PRECIO_AMAZON = os.environ.get("COMPRAS_OCULTAR_PRECIO_AMAZON", "0").strip() == "1"
+
 def _agrupar_ofertas_por_variante(lista_por_tienda):
     """Agrupa las ofertas por (modelo + memoria + capacidad), sin la tienda en la clave.
     Devuelve un producto por grupo con precio_actual igual a la oferta más barata
-    (priorizando tiendas no-Amazon para no publicar precio de Amazon como precio de tarjeta)
+    (si COMPRAS_OCULTAR_PRECIO_AMAZON=1, prioriza tiendas no-Amazon para la tarjeta)
     y la lista ordenada de tiendas en 'ofertas_tiendas'."""
     grupos = {}
     for p in lista_por_tienda:
@@ -1632,10 +1636,13 @@ def _agrupar_ofertas_por_variante(lista_por_tienda):
             if tk not in por_tienda or _precio_num(o.get("p_act")) < _precio_num(por_tienda[tk].get("p_act")):
                 por_tienda[tk] = o
 
-        # Tiendas con precio visible primero (ordenadas por precio), Amazon al final (mismo criterio que omv_offers).
         ofertas_ord = sorted(
             por_tienda.values(),
-            key=lambda x: (1 if _es_amazon_fuente(x.get("fuente")) else 0, _precio_num(x.get("p_act")), str(x.get("fuente", "")).lower())
+            key=lambda x: (
+                1 if (OCULTAR_PRECIO_AMAZON and _es_amazon_fuente(x.get("fuente"))) else 0,
+                _precio_num(x.get("p_act")),
+                str(x.get("fuente", "")).lower(),
+            )
         )
         if not ofertas_ord:
             continue
