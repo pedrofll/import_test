@@ -15,6 +15,8 @@ import re
 import time
 from datetime import datetime
 
+import requests
+
 import aliexpress_api as ali
 import aliexpress_ficha as ficha
 import ofertas_unificadas as ou
@@ -68,6 +70,110 @@ def _a_registro(v: dict) -> dict:
         "ventas": v.get("ventas"),
         "id_item": v["id"],
     }
+
+
+_SMARTGSM_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
+}
+_SMARTGSM_CACHE = {}
+_RAMS_VALIDAS = {3, 4, 6, 8, 12, 16, 18, 24}
+_ROMS_VALIDAS = {64, 128, 256, 512, 1024}
+
+
+def _min_gb_desde_texto(texto: str, validas: set):
+    vals = []
+    for m in re.finditer(r"(\d+)\s*(TB|GB)?", texto or "", re.I):
+        n = int(m.group(1))
+        u = (m.group(2) or "").upper()
+        gb = n * 1024 if u == "TB" else n
+        if gb in validas:
+            vals.append(gb)
+    return min(vals) if vals else None
+
+
+def _slugs_smartgsm(nombre: str) -> list:
+    base = re.sub(r"[^a-z0-9]+", "-", str(nombre or "").lower().replace("+", "-plus")).strip("-")
+    if not base:
+        return []
+    parent = base.split("-")[0]
+    cands = [base]
+    if base.endswith(("-5g", "-4g")):
+        cands.append(base[:-3])
+    extra = []
+    for s in cands:
+        m = re.match(r"^(oppo-)reno(\d)(.+)$", s)
+        if m:
+            extra.append(f"{m.group(1)}reno-{m.group(2)}{m.group(3)}")
+        m = re.match(r"^(honor-)magic(\d)(-.+)$", s)
+        if m:
+            extra.append(f"{m.group(1)}magic-{m.group(2)}{m.group(3)}")
+        extra.append(re.sub(r"(samsung-galaxy-z-(?:flip|fold))(\d)", r"\1-\2", s))
+        extra.append(re.sub(r"(realme-gt)(\d)", r"\1-\2", s))
+    cands.extend(extra)
+
+    prefixed = []
+    for s in cands:
+        if parent in ("poco", "redmi"):
+            prefixed.append("xiaomi-" + s)
+        elif parent == "realme":
+            prefixed.append("oppo-" + s)
+        elif parent == "iphone":
+            prefixed.append("apple-" + s)
+    cands.extend(prefixed)
+
+    with_net = []
+    for s in cands:
+        with_net.append(s)
+        if not s.endswith(("-5g", "-4g")):
+            with_net.append(s + "-5g")
+            with_net.append(s + "-4g")
+    # Excepción Smart-GSM: Poco F8 Pro publicado como xiaomi-poco-f8-5g
+    if parent == "poco":
+        m = re.match(r"^poco-f(\d+)-pro$", base)
+        if m:
+            num = m.group(1)
+            with_net.extend([f"xiaomi-poco-f{num}-5g", f"xiaomi-poco-f{num}"])
+    return list(dict.fromkeys(s for s in with_net if s))
+
+
+def smartgsm_variante_minima(nombre: str) -> tuple:
+    """Consulta Smart-GSM para obtener la (ram_min, cap_min) en GB publicada para un modelo.
+    Devuelve (int, int) o (None, None) si no se encuentra."""
+    clave = re.sub(r"\s+", " ", str(nombre or "").strip().lower())
+    if clave in _SMARTGSM_CACHE:
+        return _SMARTGSM_CACHE[clave]
+
+    for slug in _slugs_smartgsm(nombre):
+        try:
+            r = requests.get(f"https://www.smart-gsm.com/moviles/{slug}", headers=_SMARTGSM_HEADERS, timeout=15)
+        except Exception:
+            continue
+        if r.status_code != 200:
+            continue
+        txt = r.content.decode("utf-8", errors="replace")
+        ram_s = rom_s = ""
+        for m in re.finditer(r"<tr[^>]*>(.*?)</tr>", txt, re.S):
+            row = re.sub(r"<details.*?</details>", "", m.group(1), flags=re.S)
+            cells = [
+                re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).strip()
+                for c in re.findall(r"<t[hd][^>]*>(.*?)</t[hd]>", row, re.S)
+            ]
+            if len(cells) < 2:
+                continue
+            kl = cells[0].lower()
+            if kl in ("ram", "memoria ram") and not ram_s:
+                ram_s = cells[1]
+            if kl in ("almacenamiento", "memoria interna") and not rom_s:
+                rom_s = cells[1]
+        ram_min = _min_gb_desde_texto(ram_s, _RAMS_VALIDAS)
+        cap_min = _min_gb_desde_texto(rom_s, _ROMS_VALIDAS)
+        if ram_min and cap_min:
+            _SMARTGSM_CACHE[clave] = (ram_min, cap_min)
+            return ram_min, cap_min
+        time.sleep(0.2)
+
+    _SMARTGSM_CACHE[clave] = (None, None)
+    return None, None
 
 
 def _indexar_variante_base(productos_wc: list) -> dict:
@@ -166,7 +272,7 @@ def main():
             remotos_por_var[kv] = r
 
     creados, actualizados, ignorados, ya_existen, saltados_tope, fallidos, precio_raro = [], [], [], [], [], [], []
-    fusionados_base, sin_ram_no_existe = [], []
+    fusionados_base, creados_smartgsm, sin_ram_sin_ficha = [], [], []
     vistos_ids = set()
     rechazados_ficha, fichas_abiertas, ilegibles_seguidas = [], [0], [0]
 
@@ -191,6 +297,101 @@ def main():
             rechazados_ficha.append((r['nombre'], c['motivo'] + f" | {r['url_imp']}"))
         return c['ok']
     cache_categorias = ph.obtener_todas_las_categorias() if MODO_PUBLICAR else []
+
+    def crear_producto_nuevo(r: dict, kv_reg: tuple, nota_origen: str = "") -> bool:
+        """Crea un producto nuevo en WooCommerce a partir de `r` (con memoria y capacidad ya resueltas)."""
+        if len(creados) >= MAX_CREAR:
+            saltados_tope.append(r["nombre"])
+            return False
+
+        url_afiliado = r["url_afiliado"]
+        url_oferta = ph.acortar_url(url_afiliado) if MODO_PUBLICAR else "(se acortaría con is.gd)"
+        suf = f" [{nota_origen}]" if nota_origen else ""
+        print("-" * 60, flush=True)
+        print(f"🆕 {'CREANDO' if MODO_PUBLICAR else 'CREARÍA'}{suf}: {r['nombre']} | {r['memoria']}/{r['capacidad']} | "
+              f"{r['precio_actual']}€ (antes {r['precio_original']}€) | {r['version']} | ventas {r['ventas']} | {r['tienda']}", flush=True)
+        print(f"   ficha:    {r['url_imp']}", flush=True)
+        print(f"   afiliado: {url_afiliado}", flush=True)
+        print(f"   oferta:   {url_oferta}", flush=True)
+        print(f"   imagen:   {r['img']}", flush=True)
+
+        if not verificar(r):
+            print("   ⛔ NO SE CREA: no supera la comprobación de la ficha", flush=True)
+            return False
+
+        if not MODO_PUBLICAR:
+            creados.append(r["nombre"])
+            return True
+
+        oferta_nueva = {
+            "tienda": FUENTE,
+            "precio": r["precio_actual"],
+            "precio_anterior": r["precio_original"],
+            "cupon": "OFERTA PROMO",
+            "url_oferta": url_oferta,
+            "url_venta_larga": url_afiliado,
+            "enlace_importado": r["url_imp"],
+            "url_limpia": r["url_imp"],
+            "enviado_desde": ENVIADO_DESDE,
+            "version": r["version"],
+        }
+
+        id_padre, id_hijo = ph.resolver_jerarquia(r["nombre"], cache_categorias)
+        img_subcat = ph.obtener_imagen_categoria(cache_categorias, id_hijo)
+        if (not img_subcat) and r.get("img"):
+            ph.actualizar_imagen_categoria(cache_categorias, id_hijo, r["img"])
+        img_carpeta = url_imagen_carpeta(r["nombre"]) or ""
+        if img_carpeta:
+            r["img"] = img_carpeta
+        data = {
+            "name": r["nombre"],
+            "type": "simple",
+            "status": "publish",
+            "regular_price": str(r["precio_original"]),
+            "sale_price": str(r["precio_actual"]),
+            "categories": [{"id": id_padre}, {"id": id_hijo}] if id_hijo else ([{"id": id_padre}] if id_padre else []),
+            "images": ph.imagenes_producto(cache_categorias, id_hijo, r, img_carpeta),
+            "meta_data": [
+                {"key": "_odm_nombre_original", "value": nombre_original(r["nombre"])},
+                {"key": "nombre_movil_final", "value": r["nombre"]},
+                {"key": "importado_de", "value": ID_IMPORTACION},
+                {"key": "fecha", "value": r["fecha"]},
+                {"key": "memoria", "value": r["memoria"]},
+                {"key": "capacidad", "value": r["capacidad"]},
+                {"key": "fuente", "value": FUENTE},
+                {"key": "precio_actual", "value": str(r["precio_actual"])},
+                {"key": "precio_original", "value": str(r["precio_original"])},
+                {"key": "codigo_de_descuento", "value": "OFERTA PROMO"},
+                {"key": "enviado_desde", "value": ENVIADO_DESDE},
+                {"key": "enviado_desde_tg", "value": ENVIADO_DESDE_TG},
+                {"key": "enlace_de_compra_importado", "value": r["url_imp"]},
+                {"key": "url_importada_sin_afiliado", "value": r["url_imp"]},
+                {"key": "url_sin_acortar_con_mi_afiliado", "value": url_afiliado},
+                {"key": "url_oferta", "value": url_oferta},
+                {"key": "imagen_producto", "value": r.get("img", "")},
+                {"key": "version", "value": r["version"]},
+            ] + ou.meta_inicial_ofertas("aliexpress", [oferta_nueva], origen_urls=origen_urls),
+        }
+        for intento in range(1, 4):
+            res = wcapi.post("products", data)
+            if res.status_code in (200, 201):
+                prod = res.json()
+                vistos_ids.add(prod.get("id"))
+                idx_variantes[kv_reg] = prod
+                idx_base.setdefault(kv_reg[0], (kv_reg, prod))
+                creados.append(r["nombre"])
+                print(f"✅ CREADO -> ID: {prod.get('id')}", flush=True)
+                try:
+                    corta = ph.acortar_url(prod.get("permalink", ""))
+                    if corta:
+                        wcapi.put(f"products/{prod.get('id')}", {"meta_data": [{"key": "url_post_acortada", "value": corta}]})
+                except Exception:
+                    pass
+                return True
+            print(f"⚠️ Woo error {res.status_code}: {(res.text or '')[:200]}", flush=True)
+            time.sleep(10)
+        fallidos.append(r["nombre"])
+        return False
 
     for kv, r in remotos_por_var.items():
         try:
@@ -270,117 +471,45 @@ def main():
                 continue
 
             # --- producto nuevo ---
-            if len(creados) >= MAX_CREAR:
-                saltados_tope.append(r["nombre"])
-                continue
-
-            url_afiliado = r["url_afiliado"]
-            if MODO_PUBLICAR:
-                url_oferta = ph.acortar_url(url_afiliado)
-            else:
-                url_oferta = "(se acortaría con is.gd)"
-            print("-" * 60, flush=True)
-            print(f"🆕 {'CREANDO' if MODO_PUBLICAR else 'CREARÍA'}: {r['nombre']} | {r['memoria']}/{r['capacidad']} | "
-                  f"{r['precio_actual']}€ (antes {r['precio_original']}€) | {r['version']} | ventas {r['ventas']} | {r['tienda']}", flush=True)
-            print(f"   ficha:    {r['url_imp']}", flush=True)
-            print(f"   afiliado: {url_afiliado}", flush=True)
-            print(f"   oferta:   {url_oferta}", flush=True)
-            print(f"   imagen:   {r['img']}", flush=True)
-
-            if not verificar(r):
-                print("   ⛔ NO SE CREA: no supera la comprobación de la ficha", flush=True)
-                continue
-
-            if not MODO_PUBLICAR:
-                creados.append(r["nombre"])
-                continue
-
-            oferta_nueva = {
-                "tienda": FUENTE,
-                "precio": r["precio_actual"],
-                "precio_anterior": r["precio_original"],
-                "cupon": "OFERTA PROMO",
-                "url_oferta": url_oferta,
-                "url_venta_larga": url_afiliado,
-                "enlace_importado": r["url_imp"],
-                "url_limpia": r["url_imp"],
-                "enviado_desde": ENVIADO_DESDE,
-                "version": r["version"],
-            }
-
-            id_padre, id_hijo = ph.resolver_jerarquia(r["nombre"], cache_categorias)
-            img_subcat = ph.obtener_imagen_categoria(cache_categorias, id_hijo)
-            if (not img_subcat) and r.get("img"):
-                ph.actualizar_imagen_categoria(cache_categorias, id_hijo, r["img"])
-            img_carpeta = url_imagen_carpeta(r["nombre"]) or ""
-            if img_carpeta:
-                r["img"] = img_carpeta
-            data = {
-                "name": r["nombre"],
-                "type": "simple",
-                "status": "publish",
-                "regular_price": str(r["precio_original"]),
-                "sale_price": str(r["precio_actual"]),
-                "categories": [{"id": id_padre}, {"id": id_hijo}] if id_hijo else ([{"id": id_padre}] if id_padre else []),
-                "images": ph.imagenes_producto(cache_categorias, id_hijo, r, img_carpeta),
-                "meta_data": [
-                    {"key": "_odm_nombre_original", "value": nombre_original(r["nombre"])},
-                    {"key": "nombre_movil_final", "value": r["nombre"]},
-                    {"key": "importado_de", "value": ID_IMPORTACION},
-                    {"key": "fecha", "value": r["fecha"]},
-                    {"key": "memoria", "value": r["memoria"]},
-                    {"key": "capacidad", "value": r["capacidad"]},
-                    {"key": "fuente", "value": FUENTE},
-                    {"key": "precio_actual", "value": str(r["precio_actual"])},
-                    {"key": "precio_original", "value": str(r["precio_original"])},
-                    {"key": "codigo_de_descuento", "value": "OFERTA PROMO"},
-                    {"key": "enviado_desde", "value": ENVIADO_DESDE},
-                    {"key": "enviado_desde_tg", "value": ENVIADO_DESDE_TG},
-                    {"key": "enlace_de_compra_importado", "value": r["url_imp"]},
-                    {"key": "url_importada_sin_afiliado", "value": r["url_imp"]},
-                    {"key": "url_sin_acortar_con_mi_afiliado", "value": url_afiliado},
-                    {"key": "url_oferta", "value": url_oferta},
-                    {"key": "imagen_producto", "value": r.get("img", "")},
-                    {"key": "version", "value": r["version"]},
-                ] + ou.meta_inicial_ofertas("aliexpress", [oferta_nueva], origen_urls=origen_urls),
-            }
-            ok = False
-            for intento in range(1, 4):
-                res = wcapi.post("products", data)
-                if res.status_code in (200, 201):
-                    prod = res.json()
-                    ok = True
-                    vistos_ids.add(prod.get("id"))
-                    idx_variantes[kv] = prod
-                    creados.append(r["nombre"])
-                    print(f"✅ CREADO -> ID: {prod.get('id')}", flush=True)
-                    try:
-                        corta = ph.acortar_url(prod.get("permalink", ""))
-                        if corta:
-                            wcapi.put(f"products/{prod.get('id')}", {"meta_data": [{"key": "url_post_acortada", "value": corta}]})
-                    except Exception:
-                        pass
-                    break
-                print(f"⚠️ Woo error {res.status_code}: {(res.text or '')[:200]}", flush=True)
-                time.sleep(10)
-            if not ok:
-                fallidos.append(r["nombre"])
+            crear_producto_nuevo(r, kv)
         except Exception as e:
-            fallidos.append(r["nombre"])
+            fallidos.append(r.get("nombre", "?"))
             print(f"❌ ERROR en {r.get('nombre','?')}: {e}", flush=True)
 
-    # --- FASE 1b (solo Excel): anuncios sin RAM/ROM en el título -> fusionar con variante base existente ---
+    # --- FASE 1b (solo Excel): anuncios sin RAM/ROM en el título ---
+    # 1) Si el modelo YA existe en la web -> fusionar con su variante base existente (nunca duplica variante).
+    # 2) Si el modelo NO existe aún en la web -> consultar Smart-GSM para obtener su RAM y capacidad mínimas reales y crearlo.
     for r in remotos_sin_ram:
         try:
             km = ou.clave_variante(r["nombre"], "8", "256")[0]
             base = idx_base.get(km)
             if not base:
-                sin_ram_no_existe.append(r["nombre"])
+                sg_ram, sg_cap = smartgsm_variante_minima(r["nombre"])
+                if not sg_ram or not sg_cap:
+                    sin_ram_sin_ficha.append(r["nombre"])
+                    print(f"   ⏭️ Sin RAM y sin ficha en Smart-GSM: {r['nombre']} ({r['precio_actual']}€)", flush=True)
+                    continue
+                r_nuevo = dict(r)
+                r_nuevo["memoria"] = f"{sg_ram}GB"
+                r_nuevo["capacidad"] = "1TB" if sg_cap >= 1024 else f"{sg_cap}GB"
+                kv_nuevo = ou.clave_variante(r_nuevo["nombre"], r_nuevo["memoria"], r_nuevo["capacidad"])
+                if kv_nuevo in idx_variantes:
+                    continue
+                if crear_producto_nuevo(r_nuevo, kv_nuevo, nota_origen=f"Smart-GSM min {r_nuevo['memoria']}/{r_nuevo['capacidad']}"):
+                    creados_smartgsm.append(f"{r_nuevo['nombre']} {r_nuevo['memoria']}/{r_nuevo['capacidad']} ({r_nuevo['precio_actual']}€)")
                 continue
+
             kv_base, match = base
             if kv_base in remotos_por_var or match["id"] in vistos_ids:
-                # Ya hay un anuncio explícito (con RAM/ROM) para este producto en el Excel: tiene prioridad.
-                continue
+                # Ya hubo un anuncio explícito (con RAM/ROM) para este producto en el Excel.
+                # Solo se sustituye si el anuncio sin RAM es más barato Y Smart-GSM confirma que la
+                # variante mínima oficial coincide con la variante base publicada en la web.
+                r_exp = remotos_por_var.get(kv_base)
+                if not r_exp or ou.precio_num(r["precio_actual"]) >= ou.precio_num(r_exp["precio_actual"]) - 0.5:
+                    continue
+                sg_ram, sg_cap = smartgsm_variante_minima(r["nombre"])
+                if not sg_ram or not sg_cap or (str(sg_ram), str(sg_cap)) != (kv_base[1], kv_base[2]):
+                    continue
 
             vistos_ids.add(match["id"])
             por_org_prev = ou.leer_ofertas_por_origen(match)
@@ -480,11 +609,13 @@ def main():
     print(f"📋 RESUMEN ({'PUBLICAR' if MODO_PUBLICAR else 'ENSAYO'}) {datetime.now().strftime('%Y-%m-%d %H:%M')}", flush=True)
     print("=" * 60, flush=True)
     print(f"a) NUEVOS {'creados' if MODO_PUBLICAR else 'que se crearían'}: {len(creados)} (tope por ejecución: {MAX_CREAR})", flush=True)
+    if creados_smartgsm:
+        print(f"   · De ellos resueltos con RAM/ROM mínimo de Smart-GSM: {len(creados_smartgsm)}", flush=True)
     print(f"   Quedan para la siguiente ejecución por el tope: {len(saltados_tope)}", flush=True)
     print(f"b) ACTUALIZADOS: {len(actualizados)}", flush=True)
     if remotos_sin_ram:
-        print(f"   · Fusionados en variante base (sin RAM en título): {len(fusionados_base)}", flush=True)
-        print(f"   · Sin RAM descartados (modelo no existe aún en la web): {len(sin_ram_no_existe)}", flush=True)
+        print(f"   · Fusionados en variante base existente (sin RAM en título): {len(fusionados_base)}", flush=True)
+        print(f"   · Sin RAM descartados (sin ficha en Smart-GSM): {len(sin_ram_sin_ficha)}", flush=True)
     print(f"c) SIN CAMBIOS: {len(ignorados)}", flush=True)
     print(f"d) YA EXISTEN POR OTRO IMPORTADOR (no se tocan): {len(ya_existen)}", flush=True)
     for nombre, nombre_web, imp in ya_existen:
