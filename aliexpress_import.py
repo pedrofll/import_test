@@ -51,10 +51,12 @@ def _a_registro(v: dict) -> dict:
         orig = precio
     titulo = v.get("titulo") or ""
     version = "Europea" if re.search(r"versi[oó]n\s+(europea|ue|eu|eea)|\bEEA\b|\bEU\s+version", titulo, flags=re.I) else "Global"
+    ram = int(v.get("ram") or 0)
+    cap = int(v.get("cap") or 0)
     return {
         "nombre": v["nombre"],
-        "memoria": f"{v['ram']}GB",
-        "capacidad": f"{v['cap']}GB" if v["cap"] < 1024 else "1TB",
+        "memoria": f"{ram}GB" if ram else "",
+        "capacidad": ("1TB" if cap >= 1024 else f"{cap}GB") if cap else "",
         "precio_actual": precio,
         "precio_original": orig,
         "img": v.get("imagen") or "",
@@ -66,6 +68,25 @@ def _a_registro(v: dict) -> dict:
         "ventas": v.get("ventas"),
         "id_item": v["id"],
     }
+
+
+def _indexar_variante_base(productos_wc: list) -> dict:
+    """Devuelve {clave_modelo: (kv_base, producto_base)} para productos publicados,
+    eligiendo siempre la variante de menor RAM y capacidad de cada modelo."""
+    por_var = ou.indexar_catalogo_por_variante(productos_wc)
+    por_modelo = {}
+    for kv, prod in por_var.items():
+        if prod.get("status") != "publish":
+            continue
+        km, ram_s, cap_s = kv
+        try:
+            orden = (int(ram_s), int(cap_s), int(prod.get("id") or 0))
+        except ValueError:
+            continue
+        prev = por_modelo.get(km)
+        if prev is None or orden < prev[0]:
+            por_modelo[km] = (orden, kv, prod)
+    return {km: (kv, prod) for km, (_, kv, prod) in por_modelo.items()}
 
 
 def cargar_productos_web():
@@ -101,13 +122,17 @@ def cargar_productos_web():
 
 def main():
     print(f"=== IMPORTADOR ALIEXPRESS API — modo {'PUBLICAR' if MODO_PUBLICAR else 'ENSAYO (no escribe nada)'} ===", flush=True)
+    sin_ram_raw = {}
     if FUENTE_EXCEL:
         import aliexpress_excel
         vistos = aliexpress_excel.cargar_excel()
         buenos, descartes = ali.filtrar(vistos)
+        sin_ram_raw = ali.filtrar_sin_ram(vistos)
     else:
         buenos, descartes = ali.obtener_productos()
     remotos = [_a_registro(v) for v in buenos.values()]
+    remotos_sin_ram = [_a_registro(v) for v in sin_ram_raw.values()]
+    remotos_sin_ram.sort(key=lambda r: (-(int(r["ventas"] or 0)), r["nombre"]))
     # Los más vendidos primero (el tope por ejecución se queda con los mejores)
     remotos.sort(key=lambda r: (-(int(r["ventas"] or 0)), r["nombre"]))
     # Enlaces de afiliado cortos con la API de generación de enlaces; si falla se usa el largo de la búsqueda
@@ -125,9 +150,12 @@ def main():
         print("❌ No se pudo leer WooCommerce. No se crea, actualiza ni retira nada.", flush=True)
         return
     idx_variantes = ou.indexar_catalogo_por_variante(locales_wc)
+    idx_base = _indexar_variante_base(locales_wc)
     propios = ou.productos_con_origen(locales_wc, "aliexpress")
     origen_urls = {"aliexpress": ID_IMPORTACION}
     print(f"📦 En la web: {len(locales_wc)} productos totales | {len(propios)} con oferta de '{ID_IMPORTACION}'", flush=True)
+    if remotos_sin_ram:
+        print(f"🔎 Candidatos sin RAM/ROM en el Excel para variante base existente: {len(remotos_sin_ram)} modelos", flush=True)
 
     # Deduplicar remotos por variante (modelo + memoria + capacidad): si hay varios anuncios, se queda el más barato.
     remotos_por_var = {}
@@ -138,6 +166,7 @@ def main():
             remotos_por_var[kv] = r
 
     creados, actualizados, ignorados, ya_existen, saltados_tope, fallidos, precio_raro = [], [], [], [], [], [], []
+    fusionados_base, sin_ram_no_existe = [], []
     vistos_ids = set()
     rechazados_ficha, fichas_abiertas, ilegibles_seguidas = [], [0], [0]
 
@@ -340,6 +369,91 @@ def main():
             fallidos.append(r["nombre"])
             print(f"❌ ERROR en {r.get('nombre','?')}: {e}", flush=True)
 
+    # --- FASE 1b (solo Excel): anuncios sin RAM/ROM en el título -> fusionar con variante base existente ---
+    for r in remotos_sin_ram:
+        try:
+            km = ou.clave_variante(r["nombre"], "8", "256")[0]
+            base = idx_base.get(km)
+            if not base:
+                sin_ram_no_existe.append(r["nombre"])
+                continue
+            kv_base, match = base
+            if kv_base in remotos_por_var or match["id"] in vistos_ids:
+                # Ya hay un anuncio explícito (con RAM/ROM) para este producto en el Excel: tiene prioridad.
+                continue
+
+            vistos_ids.add(match["id"])
+            por_org_prev = ou.leer_ofertas_por_origen(match)
+            meta_m = {m.get("key"): str(m.get("value", "")) for m in (match.get("meta_data") or []) if isinstance(m, dict)}
+            etq_var = f"{kv_base[1]}GB/{'1TB' if int(kv_base[2]) >= 1024 else kv_base[2] + 'GB'}"
+
+            otros_precios = sorted(
+                ou.precio_num(o.get("precio"))
+                for org_k, lst_o in por_org_prev.items()
+                if org_k != "aliexpress"
+                for o in lst_o
+                if ou.precio_num(o.get("precio")) < float("inf")
+            )
+            if otros_precios:
+                _ref = otros_precios[len(otros_precios) // 2]
+            else:
+                _ref = ou.precio_num(meta_m.get("precio_actual") or match.get("sale_price") or match.get("price"))
+
+            if _ref < float("inf") and (r["precio_actual"] > _ref * ali.RATIO_CARO or r["precio_actual"] < _ref * ali.RATIO_BARATO):
+                print(f"   ⛔ NO SE FUSIONA ({r['nombre']} sin RAM -> base {etq_var}): precio {r['precio_actual']}€ muy distinto al de la web ({int(_ref)}€)", flush=True)
+                precio_raro.append((f"{r['nombre']} (base {etq_var})", r["precio_actual"], int(_ref)))
+                continue
+
+            ali_prev = por_org_prev.get("aliexpress") or []
+            url_afiliado = r["url_afiliado"]
+            url_oferta = url_afiliado
+            if ali_prev and str(ali_prev[0].get("url_venta_larga", "")).strip() == url_afiliado and str(ali_prev[0].get("url_oferta", "")).startswith("https://is.gd/"):
+                url_oferta = ali_prev[0]["url_oferta"]
+            elif MODO_PUBLICAR:
+                url_oferta = ph.acortar_url(url_afiliado)
+
+            oferta = {
+                "tienda": FUENTE,
+                "precio": r["precio_actual"],
+                "precio_anterior": r["precio_original"],
+                "cupon": "OFERTA PROMO",
+                "url_oferta": url_oferta,
+                "url_venta_larga": url_afiliado,
+                "enlace_importado": r["url_imp"],
+                "url_limpia": r["url_imp"],
+                "enviado_desde": ENVIADO_DESDE,
+                "version": r["version"],
+            }
+
+            extra_fields = {}
+            extra_meta = []
+            img_nueva = url_imagen_carpeta(r["nombre"]) or ""
+            if img_nueva and (meta_m.get("imagen_producto", "") != img_nueva or not match.get("images")):
+                extra_fields["images"] = [{"src": img_nueva}]
+                extra_meta.append({"key": "imagen_producto", "value": img_nueva})
+
+            estado, cambios = ou.fusionar_origen_en_producto(
+                wcapi,
+                match,
+                "aliexpress",
+                [oferta],
+                origen_urls=origen_urls,
+                extra_fields=extra_fields,
+                extra_meta=extra_meta,
+                dry_run=(not MODO_PUBLICAR),
+            )
+            if estado == "sin_cambios":
+                ignorados.append(f"{r['nombre']} (base {etq_var})")
+            elif estado == "actualizado":
+                print(f"🔄 {'FUSIONADO' if MODO_PUBLICAR else 'FUSIONARÍA'} (variante base {etq_var}): {match.get('name', r['nombre'])} (ID {match['id']}) ({', '.join(cambios)})", flush=True)
+                actualizados.append((f"{r['nombre']} (base {etq_var})", cambios))
+                fusionados_base.append(f"{match.get('name', r['nombre'])} {etq_var} ({r['precio_actual']}€)")
+            else:
+                fallidos.append(r["nombre"])
+        except Exception as e:
+            fallidos.append(r.get("nombre", "?"))
+            print(f"❌ ERROR en {r.get('nombre','?')} (variante base): {e}", flush=True)
+
     # --- obsoletos (retira solo el bloque 'aliexpress'; si quedan otros orígenes, no borra el producto) ---
     retirados = []
     obsoletos = [l for l in propios if l["id"] not in vistos_ids]
@@ -368,6 +482,9 @@ def main():
     print(f"a) NUEVOS {'creados' if MODO_PUBLICAR else 'que se crearían'}: {len(creados)} (tope por ejecución: {MAX_CREAR})", flush=True)
     print(f"   Quedan para la siguiente ejecución por el tope: {len(saltados_tope)}", flush=True)
     print(f"b) ACTUALIZADOS: {len(actualizados)}", flush=True)
+    if remotos_sin_ram:
+        print(f"   · Fusionados en variante base (sin RAM en título): {len(fusionados_base)}", flush=True)
+        print(f"   · Sin RAM descartados (modelo no existe aún en la web): {len(sin_ram_no_existe)}", flush=True)
     print(f"c) SIN CAMBIOS: {len(ignorados)}", flush=True)
     print(f"d) YA EXISTEN POR OTRO IMPORTADOR (no se tocan): {len(ya_existen)}", flush=True)
     for nombre, nombre_web, imp in ya_existen:

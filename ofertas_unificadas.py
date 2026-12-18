@@ -91,6 +91,7 @@ def clave_variante(nombre: str, memoria: str, capacidad: str) -> tuple:
     n = str(nombre or "").strip().lower()
     n = re.sub(r"^xiaomi\s+(?=redmi\b|poco\b)", "", n)
     n = clave_nombre(n)
+    n = n.replace("+", "plus")
     n = re.sub(r"[^a-z0-9]+", "", _sin_acentos(n).lower())
     return (n, gb_num(memoria), gb_num(capacidad))
 

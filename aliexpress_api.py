@@ -161,13 +161,13 @@ def buscar(palabra: str, pagina: int = 1, franja=None):
 from nombres import quitar_5g
 
 _RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|galaxy|honor|oppo|oneplus|motorola|moto|"
-                       r"nothing|vivo|iqoo|google|pixel|huawei)(?![A-Za-z0-9])", re.I)
+                       r"nothing|vivo|iqoo|google|pixel|huawei|nubia|zte)(?![A-Za-z0-9])", re.I)
 _PARAR = {"versión", "version", "global", "europea", "europeo", "eu", "ue", "eea", "smartphone", "teléfono", "telefono",
           "móvil", "movil", "celular", "inteligente", "con", "de", "del", "para", "original", "nuevo", "nueva", "oficial",
           "memoria", "ram", "pantalla", "batería", "bateria", "cámara", "camara", "android", "dual", "sim", "nfc", "ia",
           "estreno", "naranja", "negro", "blanco", "azul", "verde", "gris", "rosa", "plata", "dorado", "rojo", "morado",
           "violeta", "teléfonos", "telefonos", "móviles", "moviles", "mundial", "snapdragon", "mediatek", "dimensity",
-          "exynos", "y", "con", "lte", "desbloqueado", "serie", "la", "el", "el", "unids", "uds"}
+          "exynos", "qualcomm", "dragon", "y", "con", "lte", "desbloqueado", "serie", "la", "el", "unids", "uds"}
 _RE_UNIDAD = re.compile(r"^\d+([.,]\d+)?(mah|gb|tb|mp|hz|w|\"|''|”|pulgadas|k)?$", re.I)
 _RAMS = {3, 4, 6, 8, 12, 16, 18, 24}
 _ROMS = {64, 128, 256, 512, 1024}
@@ -181,6 +181,9 @@ def titulo_modelo(t: str) -> str:
     resto = t[m.start():]
     # "Realme-smartphone GT7 Pro" -> "Realme GT7 Pro"
     resto = re.sub(r"^([A-Za-z]+)-(?:smartphone|phone|movil|móvil)\b", r"\1", resto, flags=re.I)
+    # "4G,Versión" -> "4G, Versión" y "16Pro" -> "16 Pro"
+    resto = re.sub(r",(?=\S)", ", ", resto)
+    resto = re.sub(r"(?<=\d)(Pro|Ultra|Max|Lite|Plus)\b", r" \1", resto, flags=re.I)
     # se corta en la primera cifra de memoria: "12 GB 512", "4+256 GB", "8GB"
     resto = re.split(r"(?<![A-Za-z0-9])\d{1,4}\s*(?:\+\s*\d{1,4}\s*)?(?:GB|TB)\b", resto, maxsplit=1, flags=re.I)[0]
     toks = re.split(r"\s+", resto.strip())
@@ -234,6 +237,10 @@ def memoria_capacidad(t: str):
     t = re.sub(r"\s+", " ", t or "")
     t = re.sub(r"(\d{2,4})\s*/\s*(\d{2,4})\s*GB", r"\1GB/\2GB", t, flags=re.I)
     t = re.sub(r"(\d{2,4})\s*/\s*(\d{2,4})\s*GB", r"\1GB/\2GB", t, flags=re.I)
+    for m in re.finditer(r"(?<!\d)(\d{1,2})\s*GB?\s*RAM\s*[+/ ,]?\s*(\d{2,4})\s*(GB?|TB)\b", t, flags=re.I):
+        ram, rom = int(m.group(1)), int(m.group(2)) * (1024 if m.group(3).upper() == "TB" else 1)
+        if ram in _RAMS and rom in _ROMS:
+            return ram, rom
     for m in re.finditer(r"(?<!\d)(\d{1,2})\s*(?:GB)?(?:\s*RAM)?\s*[+/ ,]\s*(\d{2,4})\s*(GB|TB)", t, flags=re.I):
         ram, rom = int(m.group(1)), int(m.group(2)) * (1024 if m.group(3).upper() == "TB" else 1)
         if ram in _RAMS and rom in _ROMS:
@@ -253,8 +260,11 @@ def limpiar_titulo(t: str):
     """Devuelve (nombre, ram, capacidad) con el nombre ya normalizado (sin 5G, sin Xiaomi delante de Redmi/Poco)."""
     ram, rom = memoria_capacidad(t)
     nombre = quitar_5g(_titulo_caso(titulo_modelo(t)))
+    nombre = re.sub(r"^ZTE\s+(?=Nubia\b)", "", nombre, flags=re.I)
     nombre = re.sub(r"\bPro Plus\b", "Pro+", nombre, flags=re.I)   # una sola forma: "Pro+"
     nombre = re.sub(r"\bGT(\d)", r"GT \1", nombre)                 # "GT7 Pro" -> "GT 7 Pro"
+    if nombre and re.search(r"\b4G\b", t or "", re.I) and not re.search(r"\b5G\b", t or "", re.I) and not re.search(r"\b4G\b", nombre, re.I):
+        nombre = f"{nombre} 4G"
     return nombre, ram, rom
 
 
@@ -395,7 +405,7 @@ def filtrar(vistos):
             descarta("excluido a mano (precio no cuadra con la ficha)")
             continue
         nombre, ram, cap = limpiar_titulo(titulo)
-        if not nombre or not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy)", nombre):
+        if not nombre or not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy|nubia)", nombre):
             descarta("marca no reconocida")
             continue
         if len(nombre.split()) < 2:
@@ -434,6 +444,64 @@ def filtrar(vistos):
             c["n_ofertas"] = len(lst)
             buenos[clave] = c
     return buenos, descartes
+
+
+def filtrar_sin_ram(vistos):
+    """Extrae los anuncios válidos de móviles que NO indican RAM/capacidad en el título.
+    Se usan únicamente para fusionar con la variante base de modelos que ya existen en la web
+    (nunca para crear productos nuevos). Devuelve {nombre_clave: mejor_oferta}."""
+    from statistics import median
+    cands = []
+    for pid, p in vistos.items():
+        if (p.get("second_level_category_name") or "") != "Teléfonos móviles":
+            continue
+        titulo = p.get("product_title") or ""
+        if re.search(r"reacondicionad|renewed|refurbish|usado|segunda mano", titulo, flags=re.I):
+            continue
+        try:
+            precio = float(p.get("target_sale_price") or 0)
+            orig = float(p.get("target_original_price") or 0)
+        except ValueError:
+            continue
+        if not (PRECIO_MIN <= precio <= PRECIO_MAX):
+            continue
+        try:
+            ventas = int(p.get("lastest_volume") or 0)
+        except ValueError:
+            ventas = 0
+        if ventas < VENTAS_MIN or str(p.get("product_id")) in EXCLUIDOS_IDS:
+            continue
+        nombre, ram, cap = limpiar_titulo(titulo)
+        if ram and cap:
+            continue
+        if not nombre or (not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy|nubia)", nombre)):
+            continue
+        if len(nombre.split()) < 2:
+            continue
+        if orig < precio or orig > precio * 1.35:
+            orig = precio
+        cands.append({
+            "nombre": nombre, "ram": 0, "cap": 0, "precio": precio, "orig": orig,
+            "ventas": p.get("lastest_volume"), "valoracion": p.get("evaluate_rate"),
+            "tienda": p.get("shop_name"), "titulo": titulo[:90],
+            "enlace": p.get("promotion_link") or "", "url": _ficha(p),
+            "imagen": p.get("product_main_image_url"), "id": str(p.get("product_id")),
+        })
+
+    grupos = {}
+    for c in cands:
+        clave = re.sub(r"[^a-z0-9]+", "", c["nombre"].lower().replace("+", "plus"))
+        grupos.setdefault(clave, []).append(c)
+
+    mejores = {}
+    for clave, lst in grupos.items():
+        ref = median([c["precio"] for c in lst]) if len(lst) >= 3 else None
+        for c in sorted(lst, key=lambda x: x["precio"]):
+            if ref and (c["precio"] > ref * RATIO_CARO or c["precio"] < ref * RATIO_BARATO):
+                continue
+            mejores[clave] = c
+            break
+    return mejores
 
 
 def main():
