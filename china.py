@@ -5,6 +5,7 @@ import os
 from imagenes_carpeta import url_imagen_carpeta
 from nombres import quitar_5g, clave_nombre, nombre_original, es_excluido
 import afiliados
+import ofertas_unificadas as ou
 import time
 import re
 import smtplib
@@ -837,357 +838,193 @@ def obtener_productos_remotos():
 
 # --- FASE 2: GESTIÓN DE PRODUCTOS ---
 def sincronizar_productos(remotos):
-    skip_inventory = False
     if not remotos:
         print("ALERTA: 0 productos encontrados en Chinabay.", flush=True)
-        skip_inventory = True
-        remotos = []
-    else:
-        print(f"\n--- FASE 2: PROCESANDO {len(remotos)} PRODUCTOS ---", flush=True)
-        cargar_todas_las_categorias()
-        for r in remotos:
-            r['_procesado'] = False
+        return
 
-    locales = []
-    page = 1
-    while True:
-        try:
-            res = wcapi.get("products", params={"per_page": 100, "page": page, "status": "publish"}).json()
-            if not res or "message" in res: break
-            for p in res:
-                meta = {m['key']: m['value'] for m in p.get('meta_data', [])}
+    print(f"\n--- FASE 2: PROCESANDO {len(remotos)} OFERTAS DE CHINABAY ---", flush=True)
+    cargar_todas_las_categorias()
 
-                # ✅ Seguridad inventario Chinabay:
-                # Este scraper SOLO gestiona productos cuyo ACF importado_de sea exactamente
-                # https://chinabay.es. No se migran variantes ni se comparan otros orígenes.
-                importado_raw = str(meta.get('importado_de', '')).strip()
+    locales_wc = ou.cargar_catalogo_wc(wcapi)
+    if locales_wc is None:
+        print("❌ No se pudo leer WooCommerce. No se crea, actualiza ni retira nada.", flush=True)
+        return
 
-                if importado_raw == IMPORTADO_DE_FIJO:
-                    p_act_wp = limpiar_precio(meta.get('precio_actual', p.get('price', 0)))
-                    p_reg_wp = limpiar_precio(meta.get('precio_original', p.get('regular_price', 0)))
-                    
-                    locales.append({
-                        "id": p['id'],
-                        "name": str(p['name']).strip(),
-                        "importado_de": importado_raw,
-                        "price": p_act_wp,
-                        "regular_price": p_reg_wp,
-                        "fuente": meta.get('fuente', 'Desconocida'),
-                        "memoria": meta.get('memoria', ''),
-                        "capacidad": meta.get('capacidad', ''),
-                        "enviado_desde": str(meta.get('enviado_desde', '')).strip(),
-                        "enviado_desde_tg": str(meta.get('enviado_desde_tg', '')).strip(),
-                        "enlace_de_compra_importado": str(meta.get('enlace_de_compra_importado', meta.get('enlace_importado', ''))).strip(),
-                        "url_oferta_sin_acortar": str(meta.get('url_oferta_sin_acortar', meta.get('enlace_expandido', ''))).strip(),
-                        "url_importada_sin_afiliado": str(meta.get('url_importada_sin_afiliado', '')).strip(),
-                        "foto_actual": ((p.get('images') or [{}])[0].get('src') or ""),
-                        "meta_actual": {k: str(meta.get(k, '') or '') for k in ("version", "url_importada_sin_afiliado", "url_sin_acortar_con_mi_afiliado", "url_oferta", "enlace_de_compra_importado", "url_oferta_sin_acortar", "enviado_desde")}
-                    })
-            if len(res) < 100:
-                break
-            page += 1
-        except:
-            break
+    idx_variantes = ou.indexar_catalogo_por_variante(locales_wc)
+    propios_china = ou.productos_con_origen(locales_wc, "china")
+    origen_urls = {"china": IMPORTADO_DE_FIJO}
 
-    # Productos del mismo proveedor importados desde Telegram (Tel_china.py): no se duplican.
-    telegram_existentes = []
-    if not skip_inventory:
-        pg = 1
-        while True:
-            try:
-                res_t = wcapi.get("products", params={"per_page": 100, "page": pg, "status": "any"}).json()
-                if not isinstance(res_t, list) or not res_t:
-                    break
-                for p in res_t:
-                    meta_t = {m['key']: m['value'] for m in p.get('meta_data', [])}
-                    _imp_t = str(meta_t.get('importado_de', '')).strip()
-                    if _imp_t in ORIGENES_SIN_DUPLICAR:
-                        telegram_existentes.append({
-                            "origen": _imp_t,
-                            "id": p['id'],
-                            "name": clave_nombre(normalize_text(str(p['name']))),
-                            "memoria": normalize_memoria(meta_t.get('memoria', '')),
-                            "capacidad": normalize_memoria(meta_t.get('capacidad', '')),
-                            "tiene_foto": bool(p.get('images')),
-                            "sin_foto": str(meta_t.get('sin_foto', '')) == "1",
-                            "imagen_producto": str(meta_t.get('imagen_producto', '') or ''),
-                        })
-                if len(res_t) < 100:
-                    break
-                pg += 1
-            except Exception:
-                break
+    # Agrupar remotos de Chinabay por (modelo + memoria + capacidad)
+    remotos_por_var = {}
+    for r in remotos:
+        kv = ou.clave_variante(r["name"], r["memoria"], r["capacidad"])
+        remotos_por_var.setdefault(kv, []).append(r)
 
     summary_creados = []
     summary_actualizados = []
     summary_existentes = []
     summary_eliminados = []
-    _obsoletos_pend = []
+    vistos_ids = set()
 
-    if not skip_inventory:
-        for local in locales:
-            nombre_local = clave_nombre(normalize_text(local['name']))
-            fuente_local = normalize_text(local['fuente']).strip().lower()
-            memoria_local = normalize_memoria(local['memoria'])
-            capacidad_local = normalize_memoria(local['capacidad'])
+    for kv, items_var in remotos_por_var.items():
+        ofertas_china = []
+        for it in items_var:
+            ofertas_china.append({
+                "tienda": it["source"],
+                "precio": formatear_precio_str(it["price"]),
+                "precio_anterior": formatear_precio_str(it["regular_price"]),
+                "cupon": it.get("coupon", "OFERTA PROMO"),
+                "url_oferta": it.get("url_oferta") or it.get("url_short") or "",
+                "url_venta_larga": it.get("url_sin_acortar_con_mi_afiliado", ""),
+                "enlace_importado": it.get("enlace_de_compra_importado", ""),
+                "url_limpia": it.get("url_importada_sin_afiliado", ""),
+                "enviado_desde": it.get("enviado_desde", ""),
+                "version": it.get("version", ""),
+            })
+        items_ord = sorted(items_var, key=lambda x: ou.precio_num(x.get("price")))
+        mejor_item = items_ord[0]
 
-            match = None
-            for cand in remotos:
-                if (
-                    clave_nombre(normalize_text(cand['name'])) == nombre_local and
-                    normalize_text(cand['source']).strip().lower() == fuente_local and
-                    normalize_memoria(cand['memoria']) == memoria_local and
-                    normalize_memoria(cand['capacidad']) == capacidad_local and
-                    not cand['_procesado']
-                ):
-                    match = cand
-                    break
+        match = idx_variantes.get(kv)
+        if match:
+            vistos_ids.add(match["id"])
+            meta_m = {m.get("key"): str(m.get("value", "")) for m in (match.get("meta_data") or []) if isinstance(m, dict)}
+            extra_fields = {}
+            extra_meta = []
 
-            if match:
-                match['_procesado'] = True
-                cambios_log = []
+            _img_c = mejor_item.get("image_original") or ""
+            _foto_actual = ((match.get("images") or [{}])[0].get("src") or "")
+            if mejor_item.get("foto_origen") == "carpeta" and es_url_carpeta(_img_c) and not misma_foto_carpeta(_foto_actual, _img_c):
+                extra_fields["images"] = [{"src": _img_c}]
+                extra_meta.append({"key": "imagen_producto", "value": _img_c})
+                extra_meta.append({"key": "foto_origen", "value": "carpeta"})
+            elif (not match.get("images")) and _img_c and _imagen_directa_valida(_img_c):
+                extra_fields["images"] = [{"src": _img_c}]
+                extra_meta.append({"key": "foto_origen", "value": "Chinabay"})
+                if meta_m.get("sin_foto") == "1":
+                    extra_fields["status"] = "publish"
+                    extra_meta.append({"key": "sin_foto", "value": ""})
 
-                if abs(match['price'] - local['price']) > 0.01:
-                    cambios_log.append(f"precio_actual ({formatear_precio_str(local['price'])} -> {formatear_precio_str(match['price'])})")
-                if abs(match['regular_price'] - local['regular_price']) > 0.01:
-                    cambios_log.append(f"precio_original ({formatear_precio_str(local['regular_price'])} -> {formatear_precio_str(match['regular_price'])})")
-                _renombrar = str(local['name']).strip() != str(match['name']).strip()
-                if _renombrar:
-                    cambios_log.append(f"nombre ({local['name']} -> {match['name']})")
+            estado, cambios = ou.fusionar_origen_en_producto(
+                wcapi,
+                match,
+                "china",
+                ofertas_china,
+                origen_urls=origen_urls,
+                extra_fields=extra_fields,
+                extra_meta=extra_meta,
+            )
+            if estado == "actualizado":
+                print(f"    🔄 FUSIONADO/ACTUALIZADO -> {match.get('name', mejor_item['name'])} (ID: {match['id']}): {', '.join(cambios)}", flush=True)
+                summary_actualizados.append({
+                    "nombre": match.get("name", mejor_item["name"]),
+                    "id": match["id"],
+                    "razon": ", ".join(cambios),
+                })
+            elif estado == "sin_cambios":
+                summary_existentes.append({"nombre": match.get("name", mejor_item["name"]), "id": match["id"]})
+            else:
+                print(f"    ⚠️ Error fusionando {mejor_item['name']} (ID: {match['id']}): {cambios}", flush=True)
+            continue
 
-                _meta_nueva = {
-                    "version": match.get('version', ''),
-                    "url_importada_sin_afiliado": match.get('url_importada_sin_afiliado', ''),
-                    "url_sin_acortar_con_mi_afiliado": match.get('url_sin_acortar_con_mi_afiliado', ''),
-                    "url_oferta": match.get('url_oferta', ''),
-                    "enlace_de_compra_importado": match.get('enlace_de_compra_importado', ''),
-                    "url_oferta_sin_acortar": match.get('url_oferta_sin_acortar', ''),
-                }
-                _meta_dif = [{"key": k, "value": v} for k, v in _meta_nueva.items()
-                             if v and str(local.get('meta_actual', {}).get(k, '')) != str(v)]
-                if _meta_dif:
-                    try:
-                        wcapi.put(f"products/{local['id']}", {"meta_data": _meta_dif})
-                        cambios_log.append("enlaces/versión: " + ", ".join(m["key"] for m in _meta_dif))
-                    except Exception as e:
-                        print(f"    ⚠️ No se pudieron actualizar los enlaces de {local['name']}: {e}", flush=True)
-                _foto_c = match.get('image_original', '')
-                if match.get('foto_origen') == "carpeta" and es_url_carpeta(_foto_c) and not misma_foto_carpeta(local.get('foto_actual', ''), _foto_c):
-                    try:
-                        wcapi.put(f"products/{local['id']}", {"images": [{"src": _foto_c}],
-                                                              "meta_data": [{"key": "foto_origen", "value": "carpeta"}]})
-                        print(f"    🖼️ FOTO PUESTA (carpeta): {local['name']} (ID: {local['id']})", flush=True)
-                        cambios_log.append("foto (carpeta)")
-                    except Exception as e:
-                        print(f"    ⚠️ No se pudo poner la foto de la carpeta a {local['name']}: {e}", flush=True)
-                if cambios_log:
-                    sale_price_fmt = formatear_precio_str(match['price'])
-                    regular_price_fmt = formatear_precio_str(match['regular_price'])
+        # Producto nuevo (esta variante no existe en ningún origen)
+        remoto = mejor_item
+        id_padre, id_hijo, img_final = gestionar_jerarquia_e_imagen(remoto['marca'], remoto['name'], remoto['image_original'])
+        cats = [{"id": id_padre}] if id_padre else []
+        if id_hijo:
+            cats.append({"id": id_hijo})
 
-                    _payload_up = {
-                        "sale_price": sale_price_fmt,
-                        "regular_price": regular_price_fmt,
-                        "meta_data": [
-                            {"key": "precio_actual", "value": sale_price_fmt},
-                            {"key": "precio_original", "value": regular_price_fmt}
-                        ]
-                    }
-                    if _renombrar:
-                        _payload_up["name"] = match['name']
-                    wcapi.put(f"products/{local['id']}", _payload_up)
-                    summary_actualizados.append({
-                        "nombre": local['name'],
-                        "id": local['id'],
-                        "razon": ", ".join(cambios_log)
-                    })
+        sale_price_fmt = formatear_precio_str(remoto['price'])
+        regular_price_fmt = formatear_precio_str(remoto['regular_price'])
+
+        data = {
+            "name": remoto['name'],
+            "type": "simple",
+            "regular_price": regular_price_fmt,
+            "sale_price": sale_price_fmt,
+            "categories": cats,
+            "images": [{"src": img_final}] if img_final else [],
+            "meta_data": [
+                {"key": "importado_de", "value": IMPORTADO_DE_FIJO},
+                {"key": "foto_origen", "value": remoto.get("foto_origen", "Chinabay")},
+                {"key": "source_url_origen", "value": URL_ORIGEN},
+                {"key": "url_oferta", "value": remoto['url_oferta']},
+                {"key": "enlace_importado", "value": remoto['enlace_de_compra_importado']},
+                {"key": "enlace_expandido", "value": remoto['url_oferta_sin_acortar']},
+                {"key": "enlace_de_compra_importado", "value": remoto['enlace_de_compra_importado']},
+                {"key": "url_oferta_sin_acortar", "value": remoto['url_oferta_sin_acortar']},
+                {"key": "url_importada_sin_afiliado", "value": remoto['url_importada_sin_afiliado']},
+                {"key": "url_sin_acortar_con_mi_afiliado", "value": remoto['url_sin_acortar_con_mi_afiliado']},
+                {"key": "fuente", "value": ou.nombre_tienda(remoto['source'])},
+                {"key": "_odm_nombre_original", "value": nombre_original(remoto['name'])},
+                {"key": "memoria", "value": remoto['memoria']},
+                {"key": "capacidad", "value": remoto['capacidad']},
+                {"key": "precio_actual", "value": sale_price_fmt},
+                {"key": "precio_original", "value": regular_price_fmt},
+                {"key": "codigo_de_descuento", "value": remoto['coupon']},
+                {"key": "version", "value": remoto['version']},
+                {"key": "enviado_desde", "value": remoto['enviado_desde']},
+                {"key": "enviado_desde_tg", "value": remoto['enviado_desde_tg']},
+            ] + ou.meta_inicial_ofertas("china", ofertas_china, origen_urls=origen_urls)
+        }
+
+        intentos = 0
+        max_intentos = 10
+        creado = False
+
+        while intentos < max_intentos and not creado:
+            intentos += 1
+            print(f"    ⏳ Intentando crear producto {remoto['name']} (Intento {intentos}/{max_intentos})...", flush=True)
+            try:
+                res = wcapi.post("products", data)
+                if res.status_code == 201:
+                    product_data = res.json()
+                    new_id = product_data['id']
+                    vistos_ids.add(new_id)
+                    idx_variantes[kv] = product_data
+                    permalink = product_data.get('permalink')
+
+                    url_post_acortada = acortar_url(permalink)
+                    if url_post_acortada:
+                        wcapi.put(f"products/{new_id}", {
+                            "meta_data": [{"key": "url_post_acortada", "value": url_post_acortada}]
+                        })
+
+                    summary_creados.append({"nombre": remoto['name'], "id": new_id, "post": url_post_acortada})
+                    print(f"    ✅ PRODUCTO OK ID: {new_id} (Post: {url_post_acortada})", flush=True)
+                    creado = True
                 else:
-                    summary_existentes.append({"nombre": local['name'], "id": local['id']})
-            else:
-                if local.get('importado_de') == IMPORTADO_DE_FIJO:
-                    _obsoletos_pend.append(local)
+                    print(f"    ❌ ERROR WP ({res.status_code}): {res.text}", flush=True)
+            except Exception as e:
+                print(f"    ❌ EXCEPCIÓN: {e}", flush=True)
 
-        # Obsoletos: solo si la lectura de hoy es fiable; a la papelera (recuperable).
-        if _obsoletos_pend:
-            _n = len(_obsoletos_pend)
-            _propios = max(len([l for l in locales if l.get('importado_de') == IMPORTADO_DE_FIJO]), 1)
-            if len(remotos) == 0:
-                print(f"\n🧹 Obsoletos: {_n} sin aparecer, pero hoy no se ha leído ningún producto. No se retira nada.", flush=True)
-            elif _n >= 10 and _n > 0.4 * _propios:
-                print(f"\n🧹 Obsoletos: {_n} de {_propios} sin aparecer; la lectura de hoy parece incompleta. No se retira nada.", flush=True)
-            else:
-                for _l in _obsoletos_pend:
-                    try:
-                        wcapi.delete(f"products/{_l['id']}", params={"force": False})
-                        summary_eliminados.append({"nombre": _l['name'], "id": _l['id']})
-                    except Exception as e:
-                        print(f"   ⚠️ No se pudo retirar ID {_l['id']}: {type(e).__name__}", flush=True)
-
-        for remoto in remotos:
-            if not remoto['_procesado']:
-                _dup = next((t for t in telegram_existentes
-                             if t['name'] == clave_nombre(normalize_text(remoto['name']))
-                             and t['memoria'] == normalize_memoria(remoto['memoria'])
-                             and t['capacidad'] == normalize_memoria(remoto['capacidad'])), None)
-                if _dup:
-                    remoto['_procesado'] = True
-                    print(f"    ⏭️ {remoto['name']} ya existe en la web ({_dup['origen']}, ID: {_dup['id']}). No se duplica.", flush=True)
-                    summary_existentes.append({"nombre": remoto['name'], "id": _dup['id']})
-                    # Foto propia de la carpeta imagenes/: tiene prioridad también en productos de otro origen
-                    _img_c = remoto.get('image_original') or ""
-                    if es_url_carpeta(_img_c) and _dup.get('imagen_producto') != _img_c:
-                        try:
-                            rc = wcapi.put(f"products/{_dup['id']}", {"images": [{"src": _img_c}],
-                                           "meta_data": [{"key": "imagen_producto", "value": _img_c},
-                                                         {"key": "foto_origen", "value": "carpeta"}]})
-                            print(f"    🖼️ FOTO PUESTA (carpeta) -> {remoto['name']} (ID: {_dup['id']}) HTTP {rc.status_code}", flush=True)
-                            _dup['imagen_producto'] = _img_c
-                            _dup['tiene_foto'] = True
-                        except Exception as e:
-                            print(f"    ⚠️ No se pudo poner la foto de carpeta a ID {_dup['id']}: {e}", flush=True)
-                    if not _dup['tiene_foto'] and remoto.get('image_original') and _imagen_directa_valida(remoto['image_original']):
-                        payload_t = {"images": [{"src": remoto['image_original']}],
-                                     "meta_data": [{"key": "foto_origen", "value": "Chinabay"}]}
-                        if _dup['sin_foto']:
-                            payload_t["status"] = "publish"
-                            payload_t["meta_data"].append({"key": "sin_foto", "value": ""})
-                        try:
-                            rt = wcapi.put(f"products/{_dup['id']}", payload_t)
-                            print(f"    🖼️ FOTO PUESTA (Chinabay) -> {remoto['name']} (ID: {_dup['id']}) HTTP {rt.status_code}", flush=True)
-                        except Exception as e:
-                            print(f"    ⚠️ No se pudo poner la foto a ID {_dup['id']}: {e}", flush=True)
-                    continue
-                id_padre, id_hijo, img_final = gestionar_jerarquia_e_imagen(remoto['marca'], remoto['name'], remoto['image_original'])
-                cats = [{"id": id_padre}] if id_padre else []
-                if id_hijo:
-                    cats.append({"id": id_hijo})
-
-                sale_price_fmt = formatear_precio_str(remoto['price'])
-                regular_price_fmt = formatear_precio_str(remoto['regular_price'])
-
-                data = {
-                    "name": remoto['name'],
-                    "type": "simple",
-                    "regular_price": regular_price_fmt,
-                    "sale_price": sale_price_fmt,
-                    "categories": cats,
-                    "images": [{"src": img_final}] if img_final else [],
-                    "meta_data": [
-                        {"key": "importado_de", "value": IMPORTADO_DE_FIJO},
-                        {"key": "foto_origen", "value": remoto.get("foto_origen", "Chinabay")},
-                        {"key": "source_url_origen", "value": URL_ORIGEN},
-                        {"key": "url_oferta", "value": remoto['url_oferta']},
-                        {"key": "enlace_importado", "value": remoto['enlace_de_compra_importado']},
-                        {"key": "enlace_expandido", "value": remoto['url_oferta_sin_acortar']},
-                        {"key": "enlace_de_compra_importado", "value": remoto['enlace_de_compra_importado']},
-                        {"key": "url_oferta_sin_acortar", "value": remoto['url_oferta_sin_acortar']},
-                        {"key": "url_importada_sin_afiliado", "value": remoto['url_importada_sin_afiliado']},
-                        {"key": "url_sin_acortar_con_mi_afiliado", "value": remoto['url_sin_acortar_con_mi_afiliado']},
-                        {"key": "fuente", "value": remoto['source']},
-                        {"key": "_odm_nombre_original", "value": nombre_original(remoto['name'])},
-                        {"key": "memoria", "value": remoto['memoria']},
-                        {"key": "capacidad", "value": remoto['capacidad']},
-                        {"key": "precio_actual", "value": sale_price_fmt},
-                        {"key": "precio_original", "value": regular_price_fmt},
-                        {"key": "codigo_de_descuento", "value": remoto['coupon']},
-                        {"key": "version", "value": remoto['version']},
-                        {"key": "enviado_desde", "value": remoto['enviado_desde']},
-                        {"key": "enviado_desde_tg", "value": remoto['enviado_desde_tg']}
-                    ]
-                }
-
-                intentos = 0
-                max_intentos = 10
-                creado = False
-
-                while intentos < max_intentos and not creado:
-                    intentos += 1
-                    print(f"    ⏳ Intentando crear producto {remoto['name']} (Intento {intentos}/{max_intentos})...", flush=True)
-                    try:
-                        res = wcapi.post("products", data)
-                        if res.status_code == 201:
-                            product_data = res.json()
-                            new_id = product_data['id']
-                            permalink = product_data.get('permalink')
-
-                            url_post_acortada = acortar_url(permalink)
-                            if url_post_acortada:
-                                wcapi.put(f"products/{new_id}", {
-                                    "meta_data": [{"key": "url_post_acortada", "value": url_post_acortada}]
-                                })
-
-                            summary_creados.append({"nombre": remoto['name'], "id": new_id, "post": url_post_acortada})
-                            print(f"    ✅ PRODUCTO OK ID: {new_id} (Post: {url_post_acortada})", flush=True)
-                            creado = True
-                        else:
-                            print(f"    ❌ ERROR WP ({res.status_code}): {res.text}", flush=True)
-                    except Exception as e:
-                        print(f"    ❌ EXCEPCIÓN: {e}", flush=True)
-
-                    if not creado and intentos < max_intentos:
-                        time.sleep(60)
-
+            if not creado and intentos < max_intentos:
                 time.sleep(60)
 
-    # --- FASE 2B: BACKFILL ENVÍO PARA PRODUCTOS YA EXISTENTES (importado_de = https://chinabay.es) ---
-    envio_checked = 0
-    envio_ok = 0
-    envio_actualizados = 0
-    envio_no_inferible = 0
-    summary_envio_actualizados = []
+        time.sleep(15)
 
-    deleted_ids = set([x['id'] for x in summary_eliminados])
-
-    for local in locales:
-        if local.get('id') in deleted_ids:
-            continue
-
-        envio_checked += 1
-        env_exist = (local.get('enviado_desde') or "").strip()
-        env_tg_exist = (local.get('enviado_desde_tg') or "").strip()
-
-        if env_exist and env_tg_exist:
-            envio_ok += 1
-            continue
-
-        candidate_urls = [
-            local.get('enlace_de_compra_importado', ''),
-            local.get('url_oferta_sin_acortar', ''),
-            local.get('url_importada_sin_afiliado', '')
-        ]
-
-        env_calc, env_tg_calc = calcular_enviado_desde(
-            local.get('fuente', ''),
-            texto_item="",
-            candidate_urls=candidate_urls
-        )
-
-        updates = []
-        filled = {}
-
-        if (not env_exist) and env_calc:
-            updates.append({"key": "enviado_desde", "value": env_calc})
-            filled["enviado_desde"] = env_calc
-
-        if (not env_tg_exist) and env_tg_calc:
-            updates.append({"key": "enviado_desde_tg", "value": env_tg_calc})
-            filled["enviado_desde_tg"] = env_tg_calc
-
-        if updates:
-            try:
-                r_put = wcapi.put(f"products/{local['id']}", {"meta_data": updates})
-                if r_put.status_code in [200, 201]:
-                    envio_actualizados += 1
-                    summary_envio_actualizados.append({
-                        "nombre": local['name'],
-                        "id": local['id'],
-                        "campos": filled
-                    })
-                else:
-                    envio_no_inferible += 1
-            except Exception:
-                envio_no_inferible += 1
+    # Obsoletos Chinabay: retira solo el bloque 'china'; si quedan otros orígenes, no borra el producto.
+    _obsoletos_pend = [l for l in propios_china if l["id"] not in vistos_ids]
+    if _obsoletos_pend:
+        _n = len(_obsoletos_pend)
+        _propios = max(len(propios_china), 1)
+        if len(remotos_por_var) == 0:
+            print(f"\n🧹 Obsoletos: {_n} sin aparecer, pero hoy no se ha leído ningún producto. No se retira nada.", flush=True)
+        elif _n >= 10 and _n > 0.4 * _propios:
+            print(f"\n🧹 Obsoletos: {_n} de {_propios} sin aparecer; la lectura de hoy parece incompleta. No se retira nada.", flush=True)
         else:
-            envio_no_inferible += 1
+            for _l in _obsoletos_pend:
+                try:
+                    est_ret, camb_ret = ou.retirar_origen_de_producto(wcapi, _l, "china", origen_urls=origen_urls)
+                    if est_ret == "papelera":
+                        summary_eliminados.append({"nombre": _l.get("name", ""), "id": _l["id"]})
+                    elif est_ret == "reducido":
+                        summary_actualizados.append({
+                            "nombre": _l.get("name", ""),
+                            "id": _l["id"],
+                            "razon": "retiradas ofertas Chinabay (" + ", ".join(camb_ret) + ")",
+                        })
+                except Exception as e:
+                    print(f"   ⚠️ No se pudo retirar ID {_l['id']}: {type(e).__name__}", flush=True)
 
     print("\n" + "=" * 60)
     print("📋 RESUMEN DE GESTIÓN DE INVENTARIO CHINABAY")
@@ -1204,16 +1041,6 @@ def sincronizar_productos(remotos):
     print(f"\n❌ ELIMINADOS ({len(summary_eliminados)}):")
     for item in summary_eliminados:
         print(f"   - {item['nombre']} (ID: {item['id']})")
-
-    print(f"\n🧩 ENVÍO (BACKFILL) - Revisados {envio_checked}:")
-    print(f"   ✅ Ya completos: {envio_ok}")
-    print(f"   ✍️ Actualizados: {len(summary_envio_actualizados)}")
-    if summary_envio_actualizados:
-        for item in summary_envio_actualizados:
-            campos = ", ".join([f"{k}={v}" for k, v in item.get('campos', {}).items()])
-            print(f"   - {item['nombre']} (ID: {item['id']}): {campos}")
-    if envio_no_inferible:
-        print(f"   ⚠️ Sin cambios / no inferible: {envio_no_inferible}")
 
 def main():
     productos = obtener_productos_remotos()

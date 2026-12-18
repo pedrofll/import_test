@@ -1,4 +1,5 @@
 import os
+import ofertas_unificadas as ou
 from imagenes_carpeta import url_imagen_carpeta
 from nombres import quitar_5g, clave_nombre, nombre_original, es_excluido
 import time
@@ -537,48 +538,29 @@ def retirar_obsoletos(locales, vistos_ids, n_remotos, lista_completa=True, minim
 def sincronizar(remotos):
     print(f"--- FASE 2: SINCRONIZANDO ---")
     cache_categorias = obtener_todas_las_categorias()
-    locales = []
-    locales_index = {}
-    locales_combo_index = {}
-    locales_url_index = {}
-    page = 1
+    locales_wc = ou.cargar_catalogo_wc(wcapi)
+    if locales_wc is None:
+        print("❌ No se pudo leer WooCommerce. No se crea, actualiza ni retira nada.", flush=True)
+        return
 
-    while True:
-        res = wcapi.get("products", params={"per_page": 100, "page": page}).json()
-        if not res or "message" in res:
-            break
+    idx_variantes = ou.indexar_catalogo_por_variante(locales_wc)
+    propios_tradin = ou.productos_con_origen(locales_wc, "tradin")
+    origen_urls = {"tradin": ID_IMPORTACION}
 
-        for p in res:
-            meta = {m['key']: str(m['value']) for m in p.get('meta_data', [])}
-            if "tradingshenzhen.com" in meta.get('importado_de', '').lower():
-                local = {"id": p['id'], "nombre": p['name'], "meta": meta, "tiene_foto": bool(p.get('images'))}
-                locales.append(local)
-
-                producto_local = {
-                    "nombre": p['name'],
-                    "memoria": meta.get('memoria', ''),
-                    "capacidad": meta.get('capacidad', ''),
-                    "version": meta.get('version', ''),
-                    "enviado_desde": meta.get('enviado_desde', ''),
-                    "url_imp": meta.get('enlace_de_compra_importado', ''),
-                }
-                clave_local = construir_clave_producto(producto_local)
-                clave_combo_local = construir_clave_combo(producto_local)
-                clave_url_local = construir_clave_url(producto_local)
-                locales_index[clave_local] = local
-                locales_combo_index[clave_combo_local] = local
-                if clave_url_local:
-                    locales_url_index[clave_url_local] = local
-
-        if len(res) < 100:
-            break
-        page += 1
-
-    procesados_run = set()
-    vistos_ids = set()
-    urls_remotas = {construir_clave_url(x) for x in remotos if construir_clave_url(x)}
-
+    # Agrupar remotos en stock por variante (modelo + memoria + capacidad): si hay varias fichas, se queda la más barata.
+    en_stock_por_var = {}
     for r in remotos:
+        if not r.get("en_stock"):
+            summary_sin_stock_nuevos.append(r["nombre"])
+            continue
+        kv = ou.clave_variante(r["nombre"], r["memoria"], r["capacidad"])
+        prev = en_stock_por_var.get(kv)
+        if prev is None or ou.precio_num(r["precio_actual"]) < ou.precio_num(prev["precio_actual"]):
+            en_stock_por_var[kv] = r
+
+    vistos_ids = set()
+
+    for kv, r in en_stock_por_var.items():
         try:
             print("-" * 60)
             print(f"Detectado {r['nombre']} (Página {r['pagina']})")
@@ -593,105 +575,66 @@ def sincronizar(remotos):
             print(f"9) URL Imagen:      {r['img'][:75]}...")
             print(f"10) Enlace Compra:  {r['url_imp']}")
 
-            clave_r = construir_clave_producto(r)
-            clave_combo_r = construir_clave_combo(r)
-            clave_url_r = construir_clave_url(r)
-            if clave_r in procesados_run:
-                print("   ⏭️ IGNORADO: ya procesado en este mismo run.")
-                continue
-            procesados_run.add(clave_r)
-
-            # Primero por enlace exacto (dos anuncios del mismo modelo pueden tener enlaces y precios distintos,
-            # p. ej. versión HK y versión normal); la combinación nombre+memoria+capacidad solo sirve
-            # si ese anuncio local no pertenece a otro enlace que sigue vivo en la tienda.
-            match = locales_url_index.get(clave_url_r) if clave_url_r else None
-            if not match:
-                match = locales_index.get(clave_r)
-            if not match:
-                cand = locales_combo_index.get(clave_combo_r)
-                if cand:
-                    url_cand = normalizar_url_clave(cand["meta"].get("enlace_de_compra_importado", ""))
-                    if not url_cand or ("url::" + url_cand) not in urls_remotas:
-                        match = cand
-
-            if match:
-                vistos_ids.add(match["id"])
             _img_carpeta = url_imagen_carpeta(r['nombre'])
             if _img_carpeta:
                 r['img'] = _img_carpeta
-                if match and r['en_stock'] and (str(match['meta'].get('imagen_producto', '')) != _img_carpeta or not match.get('tiene_foto')):
-                    try:
-                        wcapi.put(f"products/{match['id']}", {"images": [{"src": _img_carpeta}],
-                                  "meta_data": [{"key": "imagen_producto", "value": _img_carpeta}]})
-                        match['meta']['imagen_producto'] = _img_carpeta
-                        match['tiene_foto'] = True
-                        print(f"   🖼️ FOTO PUESTA (carpeta) -> {r['nombre']} (ID: {match['id']})")
-                    except Exception as e:
-                        print(f"   ⚠️ No se pudo poner la foto de carpeta: {e}")
-            if match and r['en_stock'] and not match.get('tiene_foto'):
-                try:
-                    _, _id_h = resolver_jerarquia(r['nombre'], cache_categorias)
-                    _imgs = imagenes_producto(cache_categorias, _id_h, r.get('img'), "")
-                    if _imgs:
-                        wcapi.put(f"products/{match['id']}", {"images": _imgs})
-                        match['tiene_foto'] = True
-                        print(f"   🖼️ FOTO PUESTA (faltaba) -> {r['nombre']} (ID: {match['id']})")
-                except Exception as e:
-                    print(f"   ⚠️ No se pudo poner la foto a {r['nombre']}: {e}")
+
             url_aff = f"{r['url_imp']}{ID_AFILIADO_TRADINGSENZHEN}"
             url_final = acortar_url(url_aff)
-
             flag_emoji = "🇪🇺 " if r['enviado_desde'] == "Europa" else "🇨🇳 "
             envio_telegram = f"{flag_emoji}{r['enviado_desde']}"
 
+            oferta = {
+                "tienda": "TradingShenzhen",
+                "precio": r['precio_actual'],
+                "precio_anterior": r['precio_regular'],
+                "cupon": "OFERTA PROMO",
+                "url_oferta": url_final,
+                "url_venta_larga": url_aff,
+                "enlace_importado": r['url_imp'],
+                "url_limpia": r['url_imp'],
+                "enviado_desde": r['enviado_desde'],
+                "version": r['version'],
+            }
+
+            match = idx_variantes.get(kv)
             if match:
-                if not r['en_stock']:
-                    wcapi.delete(f"products/{match['id']}", params={"force": True})
-                    summary_eliminados.append({"nombre": r['nombre'], "id": match['id'], "razon": "Sin Stock"})
-                    print("   ❌ ELIMINADO de la web por falta de stock.")
-                    continue
-
-                p_acf = int(float(match['meta'].get('precio_actual', 0)))
-                if str(match.get('nombre', '')) != r['nombre']:
+                vistos_ids.add(match["id"])
+                meta_m = {m.get("key"): str(m.get("value", "")) for m in (match.get("meta_data") or []) if isinstance(m, dict)}
+                extra_fields = {}
+                extra_meta = []
+                if _img_carpeta and (meta_m.get("imagen_producto", "") != _img_carpeta or not match.get("images")):
+                    extra_fields["images"] = [{"src": _img_carpeta}]
+                    extra_meta.append({"key": "imagen_producto", "value": _img_carpeta})
+                elif not match.get("images") and r.get("img"):
                     try:
-                        wcapi.put(f"products/{match['id']}", {"name": r['nombre'], "meta_data": [{"key": "nombre_movil_final", "value": r['nombre']}]})
-                        print(f"   ✏️ RENOMBRADO: {match.get('nombre', '')} -> {r['nombre']}")
-                    except Exception as e:
-                        print(f"   ⚠️ No se pudo renombrar ID {match['id']}: {type(e).__name__}")
-                version_cambia = match['meta'].get('version', '') != r['version']
-                if r['precio_actual'] != p_acf or version_cambia:
-                    cambio_str = f"{p_acf}€ -> {r['precio_actual']}€"
-                    if version_cambia:
-                        cambio_str += f" (versión: {match['meta'].get('version', '')} -> {r['version']})"
-                    print(f"   🔄 ACTUALIZANDO: {cambio_str}")
+                        _, _id_h = resolver_jerarquia(r['nombre'], cache_categorias)
+                        _imgs = imagenes_producto(cache_categorias, _id_h, r.get('img'), "")
+                        if _imgs:
+                            extra_fields["images"] = _imgs
+                    except Exception:
+                        pass
 
-                    wcapi.put(f"products/{match['id']}", {
-                        "sale_price": str(r['precio_actual']),
-                        "regular_price": str(r['precio_regular']),
-                        "meta_data": [
-                            {"key": "precio_actual", "value": str(r['precio_actual'])},
-                            {"key": "version", "value": r['version']},
-                            {"key": "enviado_desde_tg", "value": envio_telegram},
-                            {"key": "imagen_producto", "value": r['img']}
-                        ]
-                    })
-
-                    summary_actualizados.append({"nombre": r['nombre'], "id": match['id'], "cambio": cambio_str})
-                else:
-                    summary_ignorados.append({"nombre": r['nombre'], "id": match['id']})
+                estado, cambios = ou.fusionar_origen_en_producto(
+                    wcapi,
+                    match,
+                    "tradin",
+                    [oferta],
+                    origen_urls=origen_urls,
+                    extra_fields=extra_fields,
+                    extra_meta=extra_meta,
+                )
+                if estado == "actualizado":
+                    cambio_str = ", ".join(cambios)
+                    print(f"   🔄 ACTUALIZADO/FUSIONADO -> {match.get('name', r['nombre'])} (ID: {match['id']}): {cambio_str}")
+                    summary_actualizados.append({"nombre": match.get("name", r["nombre"]), "id": match["id"], "cambio": cambio_str})
+                elif estado == "sin_cambios":
+                    summary_ignorados.append({"nombre": match.get("name", r["nombre"]), "id": match["id"]})
                     print("   ⏭️ IGNORADO: Ya está actualizado.")
-
-                    # Si el producto está al día pero no tiene la ACF "imagen_producto", la guardamos igualmente
-                    if r.get("img") and (not match.get("meta", {}).get("imagen_producto")):
-                        try:
-                            wcapi.put(f"products/{match['id']}", {
-                                "meta_data": [
-                                    {"key": "imagen_producto", "value": r["img"]},
-                                ]
-                            })
-                        except Exception as e:
-                            print(f"   ⚠️ No se pudo guardar ACF imagen_producto: {e}")
-            elif r['en_stock']:
+                else:
+                    print(f"   ⚠️ Error actualizando ID {match['id']}: {cambios}")
+                    summary_fallidos.append(r["nombre"])
+            else:
                 print("   🆕 CREANDO PRODUCTO NUEVO...")
                 id_p, id_h = resolver_jerarquia(r['nombre'], cache_categorias)
 
@@ -711,7 +654,7 @@ def sincronizar(remotos):
                         {"key": "memoria", "value": r['memoria']},
                         {"key": "capacidad", "value": r['capacidad']},
                         {"key": "version", "value": r['version']},
-                        {"key": "fuente", "value": "Tradingshenzhen"},
+                        {"key": "fuente", "value": "TradingShenzhen"},
                         {"key": "precio_actual", "value": str(r['precio_actual'])},
                         {"key": "precio_original", "value": str(r['precio_regular'])},
                         {"key": "codigo_de_descuento", "value": "OFERTA PROMO"},
@@ -719,9 +662,10 @@ def sincronizar(remotos):
                         {"key": "enviado_desde_tg", "value": envio_telegram},
                         {"key": "imagen_producto", "value": r['img']},
                         {"key": "enlace_de_compra_importado", "value": r['url_imp']},
+                        {"key": "url_importada_sin_afiliado", "value": r['url_imp']},
                         {"key": "url_sin_acortar_con_mi_afiliado", "value": url_aff},
-                        {"key": "url_oferta", "value": url_final}
-                    ]
+                        {"key": "url_oferta", "value": url_final},
+                    ] + ou.meta_inicial_ofertas("tradin", [oferta], origen_urls=origen_urls)
                 }
 
                 intentos = 0
@@ -737,47 +681,42 @@ def sincronizar(remotos):
                             prod_res = res.json()
                             summary_creados.append({"nombre": r['nombre'], "id": prod_res.get('id')})
                             vistos_ids.add(prod_res.get('id'))
+                            idx_variantes[kv] = prod_res
 
                             url_short = acortar_url(prod_res.get('permalink'))
                             if url_short:
                                 wcapi.put(f"products/{prod_res.get('id')}", {
                                     "meta_data": [{"key": "url_post_acortada", "value": url_short}]
                                 })
-
-                            nuevo_local = {
-                                "id": prod_res.get('id'),
-                                "nombre": r['nombre'],
-                                "meta": {
-                                    "enlace_de_compra_importado": r['url_imp'],
-                                    "precio_actual": str(r['precio_actual']),
-                                    "precio_original": str(r['precio_regular']),
-                                    "memoria": r['memoria'],
-                                    "capacidad": r['capacidad'],
-                                    "version": r['version'],
-                                    "enviado_desde": r['enviado_desde'],
-                                    "imagen_producto": r['img'],
-                                }
-                            }
-                            locales.append(nuevo_local)
-                            locales_index[clave_r] = nuevo_local
-                            locales_combo_index[clave_combo_r] = nuevo_local
-                            if clave_url_r:
-                                locales_url_index[clave_url_r] = nuevo_local
-
                             print(f"   ✅ CREADO -> ID: {prod_res.get('id')}")
                         else:
                             time.sleep(15)
-                    except:
+                    except Exception:
                         time.sleep(60)
+                if not creado:
+                    summary_fallidos.append(r['nombre'])
 
-            else:
-                summary_sin_stock_nuevos.append(r['nombre'])
-
-        except:
+        except Exception:
             print(f"   ❌ ERROR en {r['nombre']}")
             summary_fallidos.append(r['nombre'])
 
-    summary_eliminados.extend(retirar_obsoletos(locales, vistos_ids, len(remotos)))
+    # Obsoletos: retira solo la oferta de TradingShenzhen; si quedan otras tiendas, el producto sigue publicado.
+    obsoletos = [l for l in propios_tradin if l["id"] not in vistos_ids]
+    if obsoletos:
+        if len(remotos) < 10 or len(remotos) < 0.4 * max(len(propios_tradin), 1):
+            print(f"\n🧹 Obsoletos: la lectura de hoy parece incompleta ({len(remotos)} frente a {len(propios_tradin)}). No se retira nada.", flush=True)
+        else:
+            for l in obsoletos:
+                try:
+                    est_ret, camb_ret = ou.retirar_origen_de_producto(wcapi, l, "tradin", origen_urls=origen_urls)
+                    if est_ret == "papelera":
+                        summary_eliminados.append({"nombre": l.get("name", ""), "id": l["id"], "razon": "Ya no aparece en TradingShenzhen"})
+                        print(f"   🧹 RETIRADO (papelera): {l.get('name','')} (ID {l['id']})", flush=True)
+                    elif est_ret == "reducido":
+                        summary_actualizados.append({"nombre": l.get("name", ""), "id": l["id"], "cambio": "retirada oferta TradingShenzhen"})
+                        print(f"   🔄 RETIRADA OFERTA TRADIN (siguen otras tiendas): {l.get('name','')} (ID {l['id']})", flush=True)
+                except Exception as e:
+                    print(f"   ⚠️ No se pudo retirar ID {l['id']}: {type(e).__name__}", flush=True)
 
     print("\n" + "="*60)
     print(f"📋 RESUMEN DE EJECUCIÓN ({datetime.now().strftime('%Y-%m-%d %H:%M:%S')})")

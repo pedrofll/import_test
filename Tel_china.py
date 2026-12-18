@@ -1,5 +1,6 @@
 import os
 import afiliados
+import ofertas_unificadas as ou
 import re
 import sys
 import asyncio
@@ -924,35 +925,50 @@ def enviar_email(asunto: str, cuerpo: str) -> None:
 async def gestionar_obsoletos():
     print("\n🔍 INICIANDO GESTIÓN DE OBSOLETOS (Filtro: Telegram_Chinabay)...")
     try:
-        productos = []
-        pagina = 1
-        while True:
-            lote = wcapi.get("products", params={"per_page": 100, "page": pagina}).json()
-            if not isinstance(lote, list) or not lote:
-                break
-            productos.extend(lote)
-            if len(lote) < 100:
-                break
-            pagina += 1
-        for p in productos:
+        productos = ou.cargar_catalogo_wc(wcapi)
+        if productos is None:
+            print("⚠️ No se pudo leer WooCommerce para obsoletos de Telegram_Chinabay.")
+            return
+        origen_urls = {"tel_china": "Telegram_Chinabay"}
+        for p in ou.productos_con_origen(productos, "tel_china"):
             p_id = p["id"]
-            p_nombre = p["name"]
-            meta = {m["key"]: m["value"] for m in p.get("meta_data", [])}
-
-            if meta.get("importado_de") == "Telegram_Chinabay":
-                fecha_str = meta.get("fecha")
+            p_nombre = p.get("name", "")
+            meta = {m["key"]: str(m.get("value", "")) for m in p.get("meta_data", []) if isinstance(m, dict) and "key" in m}
+            por_org = ou.leer_ofertas_por_origen(p)
+            ofertas_tg = por_org.get("tel_china") or []
+            vigentes = []
+            caducadas = 0
+            for o in ofertas_tg:
+                fecha_str = str(o.get("fecha") or meta.get("fecha") or "").strip()
+                caduca = False
                 if fecha_str:
-                    try:
-                        fecha_prod = datetime.strptime(fecha_str, "%Y-%m-%d")
-                        dias_dif = (hoy_dt - fecha_prod).days
-                        if dias_dif >= 5:
-                            print(f"Obsoleto - fecha igual o superior a 5 días desde su creación: {p_nombre}")
-                            wcapi.delete(f"products/{p_id}", params={"force": True})
-                            summary_eliminados.append({"nombre": p_nombre, "id": p_id})
-                        else:
-                            print(f"No se elimina - fecha inferior a 5 días desde su creación: {p_nombre}")
-                    except Exception:
-                        pass
+                    for fmt in ("%Y-%m-%d", "%d/%m/%Y"):
+                        try:
+                            fecha_prod = datetime.strptime(fecha_str, fmt)
+                            if (hoy_dt - fecha_prod).days >= 5:
+                                caduca = True
+                            break
+                        except Exception:
+                            continue
+                if caduca:
+                    caducadas += 1
+                else:
+                    vigentes.append(o)
+            if not caducadas:
+                continue
+            if vigentes:
+                est, camb = ou.fusionar_origen_en_producto(wcapi, p, "tel_china", vigentes, origen_urls=origen_urls)
+                if est == "actualizado":
+                    print(f"🔄 Caducadas {caducadas} ofertas de Telegram en {p_nombre} (ID: {p_id}); siguen {len(vigentes)} vigentes.")
+                    summary_actualizados.append({"nombre": p_nombre, "id": p_id, "cambios": camb})
+            else:
+                est, camb = ou.retirar_origen_de_producto(wcapi, p, "tel_china", origen_urls=origen_urls)
+                if est == "papelera":
+                    print(f"🗑️ Obsoleto (papelera) - fecha >= 5 días y sin otros orígenes: {p_nombre} (ID: {p_id})")
+                    summary_eliminados.append({"nombre": p_nombre, "id": p_id})
+                elif est == "reducido":
+                    print(f"🔄 Retiradas ofertas de Telegram (>= 5 días) en {p_nombre} (ID: {p_id}); siguen otros orígenes.")
+                    summary_actualizados.append({"nombre": p_nombre, "id": p_id, "cambios": ["retiradas ofertas Telegram"] + camb})
     except Exception as e:
         print(f"Error en obsoletos: {e}")
 
@@ -978,6 +994,10 @@ async def main():
         if titulo:
             th = hashlib.sha256(titulo.encode("utf-8", errors="ignore")).hexdigest()[:10]
             print(f"   ℹ️ Title_hash={th} (no se muestra el título por confidencialidad)")
+
+    locales_wc = ou.cargar_catalogo_wc(wcapi) or []
+    idx_variantes = ou.indexar_catalogo_por_variante(locales_wc)
+    origen_urls = {"tel_china": "Telegram_Chinabay"}
 
     for msg in mensajes:
         texto_elem = msg.find("div", class_="tgme_widget_message_text")
@@ -1019,98 +1039,19 @@ async def main():
         if str(fuente).strip().lower() in FUENTES_EXCLUIDAS:
             continue
 
-        # --- VERIFICACIÓN DE DUPLICADOS / ACTUALIZACIÓN ---
-        # Regla estricta:
-        # Solo es el mismo producto si coinciden estas 6 variables:
-        # nombre + memoria + capacidad + importado_de + fuente + codigo_de_descuento.
-        # Si coinciden, solo se actualizan precio_actual y precio_original si han cambiado.
-        # Si alguna no coincide, se crea un producto nuevo.
-        check_exists = wcapi.get("products", params={"search": nombre, "per_page": 50}).json()
-        producto_existente_match = None
-        comparaciones_woo = []
-
-        for prod_existente in check_exists:
-            nombre_existente_normalizado = clave_nombre(limpiar_prefijo_nombre(prod_existente["name"]))
-            nombre_nuevo_normalizado = clave_nombre(limpiar_prefijo_nombre(nombre))
-            metas_existentes = {m["key"]: m["value"] for m in prod_existente.get("meta_data", [])}
-
-            cmp_nombre = nombre_existente_normalizado == nombre_nuevo_normalizado
-            cmp_memoria = str(metas_existentes.get("memoria", "")).strip() == str(memoria).strip()
-            cmp_capacidad = str(metas_existentes.get("capacidad", "")).strip() == str(capacidad).strip()
-            cmp_importado = str(metas_existentes.get("importado_de", "")).strip() == "Telegram_Chinabay"
-            cmp_fuente = str(metas_existentes.get("fuente", "")).strip().lower() == str(fuente).strip().lower()
-            cmp_codigo = str(metas_existentes.get("codigo_de_descuento", "")).strip() == str(codigo_de_descuento).strip()
-
-            comparaciones_woo.append({
-                "id": prod_existente.get("id"),
-                "nombre": prod_existente.get("name", ""),
-                "nombre_ok": cmp_nombre,
-                "memoria_ok": cmp_memoria,
-                "capacidad_ok": cmp_capacidad,
-                "importado_ok": cmp_importado,
-                "fuente_ok": cmp_fuente,
-                "codigo_ok": cmp_codigo,
-                "memoria_existente": metas_existentes.get("memoria", ""),
-                "capacidad_existente": metas_existentes.get("capacidad", ""),
-                "importado_existente": metas_existentes.get("importado_de", ""),
-                "fuente_existente": metas_existentes.get("fuente", ""),
-                "codigo_existente": metas_existentes.get("codigo_de_descuento", ""),
-                "precio_actual_existente": metas_existentes.get("precio_actual", ""),
-                "precio_original_existente": metas_existentes.get("precio_original", ""),
-            })
-
-            if (
-                cmp_nombre
-                and cmp_memoria
-                and cmp_capacidad
-                and cmp_importado
-                and cmp_fuente
-                and cmp_codigo
-            ):
-                producto_existente_match = prod_existente
-                break
-
-
-        # Mismo proveedor que china.py (importado_de = https://chinabay.es): no se duplica.
-        if producto_existente_match is None:
-            _dup_cb = None
-            for prod_existente in check_exists:
-                _m = {m["key"]: m["value"] for m in prod_existente.get("meta_data", [])}
-                if (
-                    str(_m.get("importado_de", "")).strip() == "https://chinabay.es"
-                    and clave_nombre(limpiar_prefijo_nombre(prod_existente["name"])) == clave_nombre(limpiar_prefijo_nombre(nombre))
-                    and str(_m.get("memoria", "")).strip() == str(memoria).strip()
-                    and str(_m.get("capacidad", "")).strip() == str(capacidad).strip()
-                ):
-                    _dup_cb = prod_existente
-                    break
-            if _dup_cb is not None:
-                print(f"⏭️ '{nombre}' ya existe desde chinabay.es (ID: {_dup_cb['id']}). No se duplica.")
-                summary_ignorados.append({"nombre": _dup_cb["name"], "id": _dup_cb["id"]})
-                continue
+        # --- UNIFICACIÓN POR MODELO + MEMORIA + CAPACIDAD ---
+        kv = ou.clave_variante(nombre, memoria, capacidad)
+        producto_existente_match = idx_variantes.get(kv)
 
         # limpiar afiliado original y reconstruir canonical si aplica
         url_importada_sin_afiliado = limpiar_url_segun_fuente(url_oferta_sin_acortar)
 
-        if producto_existente_match is None:
-            _dup_enl = _duplicado_por_enlace(check_exists, url_importada_sin_afiliado, memoria, capacidad)
-            if _dup_enl is not None:
-                print(f"⏭️ '{nombre}' ya existe con el mismo enlace como '{_dup_enl['name']}' (ID: {_dup_enl['id']}). No se duplica.")
-                summary_ignorados.append({"nombre": _dup_enl["name"], "id": _dup_enl["id"]})
-                continue
-
         # Precio original = "precio más bajo de los últimos 30 días antes del descuento" de la ficha de AliExpress
-        # (solo al crear o cuando cambia el precio actual; si no se consigue, original = actual).
         if str(fuente).strip().lower() == "aliexpress":
-            _cambia_precio = (producto_existente_match is None) or (
-                str({m["key"]: m["value"] for m in producto_existente_match.get("meta_data", [])}.get("precio_actual", "")).strip() != str(precio_actual))
-            if _cambia_precio:
-                _previo, _motivo = precio_previo_aliexpress(url_importada_sin_afiliado)
-                if _previo and _previo > precio_actual:
-                    precio_original = _previo
-                    print(f"7b) Precio original tomado de AliExpress (más bajo 30 días): {precio_original}")
-                else:
-                    print(f"7b) Precio previo de AliExpress no disponible ({_motivo or 'no es mayor que el actual'}): original = actual")
+            _previo, _motivo = precio_previo_aliexpress(url_importada_sin_afiliado)
+            if _previo and _previo > precio_actual:
+                precio_original = _previo
+                print(f"7b) Precio original tomado de AliExpress (más bajo 30 días): {precio_original}")
 
         # construir URL con TU afiliado (completa)
         url_sin_acortar_con_mi_afiliado = construir_url_con_mi_afiliado(fuente, url_importada_sin_afiliado)
@@ -1122,7 +1063,7 @@ async def main():
             print(f"⚠️ Acortador devolvió valor no válido, se conserva URL larga: {url_oferta}")
             url_oferta = url_sin_acortar_con_mi_afiliado
 
-        enviado_desde = "España" if fuente in ["AliExpress", "Aliexpress", "Amazon", "powerplanet", "Fnac", "MediaMarkt", "Phone House"] else "China"
+        enviado_desde = "España" if fuente in ["AliExpress", "Aliexpress", "Amazon", "powerplanet", "Powerplanet", "Fnac", "MediaMarkt", "Phone House"] else "China"
         if enviado_desde == "España":
             enviado_desde_tg = "🇪🇸 España"
         elif enviado_desde == "Europa":
@@ -1145,64 +1086,84 @@ async def main():
         foto_origen = "categoría" if imagen_subcategoria else ""
         _img_carpeta = url_imagen_carpeta(nombre)
         if _img_carpeta:
-            # La foto propia de la carpeta imagenes/ gana siempre.
             imagen_subcategoria, foto_origen = _img_carpeta, "carpeta"
         elif not imagen_subcategoria:
             imagen_subcategoria, foto_origen = buscar_foto_tienda(nombre, url_importada_sin_afiliado, fuente)
-        foto_tg = ""  # las fotos de Telegram no se usan
+        foto_tg = ""
 
-        # --- LOGS DETALLADOS (guardados a fichero) ---
+        # --- LOGS DETALLADOS ---
         print("# --- LOGS DETALLADOS SOLICITADOS ---")
         print(f"Detectado {nombre}")
-        print(f"0) Nombre RAW parser: {nombre_raw}")
-        print(f"0b) Nombre normalizado final: {nombre}")
-        print(f"1) Nombre: {nombre}")
-        print(f"2) Memoria: {memoria}")
-        print(f"3) Capacidad: {capacidad}")
-        print(f"4) Versión: {version}")
-        print(f"5) Fuente: {fuente}")
-        print(f"6) Precio actual: {precio_actual}")
-        print(f"7) Precio original: {precio_original}")
-        print(f"8) Código de descuento: {codigo_de_descuento}")
-        print(f"10) Imagen (subcategoría Woo): {'SI' if imagen_subcategoria else 'NO'} | origen: {foto_origen or 'ninguna'}")
-        if imagen_subcategoria:
-            print(f"10b) Imagen fichero: {_safe_filename_from_url(imagen_subcategoria)}")
-        print(f"11) Enlace Importado: {enlace_de_compra_importado}")
-        print(f"12) Enlace Expandido: {url_oferta_sin_acortar}")
-        print(f"13) URL importada sin afiliado: {url_importada_sin_afiliado}")
-        print(f"14) URL sin acortar con mi afiliado: {url_sin_acortar_con_mi_afiliado}")
-        print(f"15) URL acortada con mi afiliado: {url_oferta}")
-        print(f"16) Enviado desde: {enviado_desde}")
-        print(f"17) Encolado para comparar con base de datos...")
-        print("18) Comparación Woo por 6 variables:")
-        print(f"    Nuevo -> Nombre='{nombre}' | Memoria='{memoria}' | Capacidad='{capacidad}' | Importado_de='Telegram_Chinabay' | Fuente='{fuente}' | Código='{codigo_de_descuento}' | Precio actual='{precio_actual}' | Precio original='{precio_original}'")
-        if not comparaciones_woo:
-            print("    Resultado: sin candidatos Woo por búsqueda de nombre.")
-        else:
-            for c in comparaciones_woo:
-                print(
-                    f"    Candidato ID {c['id']} '{c['nombre']}' -> "
-                    f"Nombre={c['nombre_ok']} | "
-                    f"Memoria={c['memoria_ok']} (Woo='{c['memoria_existente']}') | "
-                    f"Capacidad={c['capacidad_ok']} (Woo='{c['capacidad_existente']}') | "
-                    f"Importado_de={c['importado_ok']} (Woo='{c['importado_existente']}') | "
-                    f"Fuente={c['fuente_ok']} (Woo='{c['fuente_existente']}') | "
-                    f"Código={c['codigo_ok']} (Woo='{c['codigo_existente']}') | "
-                    f"Precio actual Woo='{c['precio_actual_existente']}' | Precio original Woo='{c['precio_original_existente']}'"
-                )
-        if _contiene_ellipsis(url_sin_acortar_con_mi_afiliado):
-            print("⚠️ ATENCIÓN: La URL con afiliado contiene '...' (no debería ocurrir tras normalización).")
+        print(f"1) Nombre: {nombre} | 2) Memoria: {memoria} | 3) Capacidad: {capacidad}")
+        print(f"4) Versión: {version} | 5) Fuente: {fuente} | 6) Precio actual: {precio_actual} | 7) Precio original: {precio_original}")
+        print(f"8) Código de descuento: {codigo_de_descuento} | 15) URL oferta: {url_oferta}")
         print("-" * 60)
-        # -----------------------------------
+
+        oferta_tg = {
+            "tienda": fuente,
+            "precio": precio_actual,
+            "precio_anterior": precio_original,
+            "cupon": codigo_de_descuento,
+            "url_oferta": url_oferta or url_sin_acortar_con_mi_afiliado or url_importada_sin_afiliado,
+            "url_venta_larga": url_sin_acortar_con_mi_afiliado,
+            "enlace_importado": enlace_de_compra_importado,
+            "url_limpia": url_importada_sin_afiliado,
+            "enviado_desde": enviado_desde,
+            "version": version,
+            "fecha": hoy_dt.strftime("%Y-%m-%d"),
+        }
+
+        if producto_existente_match:
+            exist_id = producto_existente_match["id"]
+            por_org_prev = ou.leer_ofertas_por_origen(producto_existente_match)
+            ofertas_tg_prev = list(por_org_prev.get("tel_china") or [])
+            # Mantener en el bucket tel_china la oferta más barata por tienda (o actualizar si misma tienda)
+            por_t_tg = {}
+            for it in ofertas_tg_prev:
+                kt = ou.clave_tienda(it.get("tienda", ""))
+                por_t_tg[kt] = it
+            kt_nueva = ou.clave_tienda(fuente)
+            prev_misma = por_t_tg.get(kt_nueva)
+            if prev_misma is None or ou.precio_num(precio_actual) <= ou.precio_num(prev_misma.get("precio")):
+                por_t_tg[kt_nueva] = oferta_tg
+            ofertas_tg_merged = list(por_t_tg.values())
+
+            metas_exist = {m.get("key"): str(m.get("value", "")) for m in (producto_existente_match.get("meta_data") or []) if isinstance(m, dict)}
+            extra_fields = {}
+            extra_meta = []
+            tiene_foto = bool(producto_existente_match.get("images"))
+            if imagen_subcategoria and (not tiene_foto or (foto_origen == "carpeta" and metas_exist.get("foto_origen") != "carpeta")):
+                extra_fields["images"] = [{"src": imagen_subcategoria}]
+                extra_meta.append({"key": "foto_origen", "value": foto_origen})
+                if metas_exist.get("sin_foto") == "1":
+                    extra_fields["status"] = "publish"
+                    extra_meta.append({"key": "sin_foto", "value": ""})
+
+            estado, cambios = ou.fusionar_origen_en_producto(
+                wcapi,
+                producto_existente_match,
+                "tel_china",
+                ofertas_tg_merged,
+                origen_urls=origen_urls,
+                extra_fields=extra_fields,
+                extra_meta=extra_meta,
+            )
+            if estado == "actualizado":
+                print(f"♻️ FUSIONADO/ACTUALIZADO -> {producto_existente_match.get('name', nombre)} (ID: {exist_id}) | Cambios: {', '.join(cambios)}")
+                summary_actualizados.append({"nombre": producto_existente_match.get("name", nombre), "id": exist_id, "cambios": cambios})
+            elif estado == "sin_cambios":
+                print(f"⏭️ '{nombre}' (ID: {exist_id}) ya tiene esta oferta o un precio mejor. Sin cambios.")
+                summary_ignorados.append({"nombre": producto_existente_match.get("name", nombre), "id": exist_id})
+            else:
+                print(f"❌ Error fusionando {nombre} (ID: {exist_id}): {cambios}")
+            continue
 
         data = {
             "name": nombre,
-            "type": "external",
+            "type": "simple",
             "status": "publish",
             "regular_price": str(precio_original),
             "sale_price": str(precio_actual),
-            "external_url": url_oferta or url_sin_acortar_con_mi_afiliado or url_importada_sin_afiliado,
-            "button_text": f"Comprar en {fuente}",
             "categories": [{"id": id_padre}, {"id": id_hijo}],
             "images": [{"src": imagen_subcategoria}] if imagen_subcategoria else [],
             "meta_data": [
@@ -1210,7 +1171,7 @@ async def main():
                 {"key": "memoria", "value": memoria},
                 {"key": "capacidad", "value": capacidad},
                 {"key": "version", "value": version},
-                {"key": "fuente", "value": fuente},
+                {"key": "fuente", "value": ou.nombre_tienda(fuente)},
                 {"key": "precio_actual", "value": str(precio_actual)},
                 {"key": "precio_original", "value": str(precio_original)},
                 {"key": "codigo_de_descuento", "value": codigo_de_descuento},
@@ -1223,108 +1184,12 @@ async def main():
                 {"key": "enviado_desde_tg", "value": enviado_desde_tg},
                 {"key": "importado_de", "value": "Telegram_Chinabay"},
                 {"key": "fecha", "value": hoy_dt.strftime("%Y-%m-%d")},
-            ],
+            ] + ou.meta_inicial_ofertas("tel_china", [oferta_tg], origen_urls=origen_urls),
         }
-
-        if producto_existente_match:
-            exist_id = producto_existente_match["id"]
-            metas_existentes = {m["key"]: m["value"] for m in producto_existente_match.get("meta_data", [])}
-            cambios = []
-
-            if str(metas_existentes.get("precio_actual", "")).strip() != str(precio_actual):
-                cambios.append(f"precio_actual: {metas_existentes.get('precio_actual', '')} -> {precio_actual}")
-            # El precio original no se compara: solo el precio actual decide si hay que actualizar.
-
-            if cambios:
-                payload_update = {
-                    "type": "external",
-                    "regular_price": str(precio_original),
-                    "sale_price": str(precio_actual),
-                    "external_url": url_oferta or url_sin_acortar_con_mi_afiliado or url_importada_sin_afiliado,
-                    "button_text": f"Comprar en {fuente}",
-                    "meta_data": data["meta_data"],
-                }
-                try:
-                    wcapi.put(f"products/{exist_id}", payload_update)
-                    print(f"♻️ ACTUALIZADO -> {nombre} (ID: {exist_id}) | Cambios: {', '.join(cambios)}")
-                    summary_actualizados.append({
-                        "nombre": nombre,
-                        "id": exist_id,
-                        "cambios": cambios,
-                        "vars_match": {
-                            "nombre": nombre,
-                            "memoria": memoria,
-                            "capacidad": capacidad,
-                            "importado_de": "Telegram_Chinabay",
-                            "fuente": fuente,
-                            "codigo_de_descuento": codigo_de_descuento,
-                        }
-                    })
-                except Exception as e:
-                    print(f"❌ Error actualizando {nombre} (ID: {exist_id}): {e}")
-                continue
-            else:
-                # Fotos: nunca de Telegram. Si la actual no viene de una tienda (sin marca 'foto_origen'),
-                # se sustituye por la de tienda o se retira si no hay ninguna.
-                metas_exist = {m.get("key"): m.get("value") for m in (producto_existente_match.get("meta_data") or [])}
-                tiene_foto = bool(producto_existente_match.get("images"))
-                foto_de_tienda = bool(metas_exist.get("foto_origen"))
-                _buenas = ("categoría", "web", "Chinabay", "PowerPlanet", "Phone House", "carpeta")
-                _origen_actual = str(metas_exist.get("foto_origen") or "")
-                _mejorable = (foto_origen == "carpeta" and _origen_actual != "carpeta") or (bool(_origen_actual) and _origen_actual not in _buenas and foto_origen in _buenas)
-                _marcado_sin_foto = str(metas_exist.get("sin_foto") or "") == "1"
-                _estado_actual = str(producto_existente_match.get("status") or "")
-                payload_foto = None
-                if imagen_subcategoria and (not tiene_foto or not foto_de_tienda or _mejorable):
-                    payload_foto = {"images": [{"src": imagen_subcategoria}], "meta_data": [{"key": "foto_origen", "value": foto_origen}]}
-                    msg_ok = f"🖼️ FOTO PUESTA ({foto_origen}) -> {nombre} (ID: {exist_id})"
-                    if _marcado_sin_foto:
-                        # Estaba en borrador por no tener foto: ya la tiene, se publica.
-                        payload_foto["status"] = "publish"
-                        payload_foto["meta_data"].append({"key": "sin_foto", "value": ""})
-                        msg_ok += " y PUBLICADO (salía de borrador)"
-                elif not imagen_subcategoria and tiene_foto and not foto_de_tienda:
-                    payload_foto = {"images": [], "status": "draft", "meta_data": [{"key": "sin_foto", "value": "1"}]}
-                    msg_ok = f"🧹 FOTO DE TELEGRAM RETIRADA (sin foto de tienda disponible) -> {nombre} (ID: {exist_id}); pasa a BORRADOR"
-                elif not imagen_subcategoria and not tiene_foto:
-                    # Sigue sin foto: debe estar en borrador y marcado.
-                    if _estado_actual != "draft" or not _marcado_sin_foto:
-                        payload_foto = {"status": "draft", "meta_data": [{"key": "sin_foto", "value": "1"}]}
-                        msg_ok = f"📝 SIN FOTO -> {nombre} (ID: {exist_id}) pasa a BORRADOR"
-                if not imagen_subcategoria and (not tiene_foto or not foto_de_tienda):
-                    summary_sin_foto.append({"nombre": nombre, "id": exist_id, "url": producto_existente_match.get("permalink", ""), "origen": url_importada_sin_afiliado, "estado": "en borrador"})
-                if payload_foto is not None:
-                    try:
-                        res_foto = wcapi.put(f"products/{exist_id}", payload_foto)
-                        cuerpo = {}
-                        try:
-                            cuerpo = res_foto.json()
-                        except Exception:
-                            pass
-                        ok = res_foto.status_code in (200, 201) and (("images" not in payload_foto) or (bool(cuerpo.get("images")) == bool(payload_foto["images"])))
-                        if ok:
-                            print(msg_ok)
-                            summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["imagen actualizada" if "images" in payload_foto else "pasa a borrador (sin foto)"], "vars_match": {}})
-                        else:
-                            print(f"⚠️ FOTO NO ACTUALIZADA -> {nombre} (ID: {exist_id}) HTTP {res_foto.status_code} | {(res_foto.text or '')[:300]}")
-                        continue
-                    except Exception as e:
-                        print(f"⚠️ No se pudo actualizar la foto de {nombre} (ID: {exist_id}): {e}")
-                if str(producto_existente_match.get("name", "")).strip() != nombre:
-                    try:
-                        wcapi.put(f"products/{exist_id}", {"name": nombre})
-                        print(f"✏️ RENOMBRADO: {producto_existente_match.get('name', '')} -> {nombre}")
-                        summary_actualizados.append({"nombre": nombre, "id": exist_id, "cambios": ["nombre sin 5G"]})
-                    except Exception as e:
-                        print(f"⚠️ No se pudo renombrar ID {exist_id}: {e}")
-                print(f"⏭️ El producto '{nombre}' ya existe. Sin cambios.")
-                summary_ignorados.append({"nombre": producto_existente_match["name"], "id": exist_id})
-                continue
 
         if imagen_subcategoria and foto_origen:
             data["meta_data"].append({"key": "foto_origen", "value": foto_origen})
         if not imagen_subcategoria:
-            # Sin foto: se crea en borrador y se avisa al final de la ejecución.
             data["status"] = "draft"
             data["meta_data"].append({"key": "sin_foto", "value": "1"})
 
@@ -1337,6 +1202,7 @@ async def main():
                 if res.status_code in [200, 201]:
                     p_res = res.json()
                     new_id = p_res["id"]
+                    idx_variantes[kv] = p_res
                     plink_raw = p_res.get("permalink", "")
                     plink_short = acortar_url(plink_raw) if plink_raw else ""
                     if not plink_short and plink_raw:

@@ -1,4 +1,5 @@
 import os
+import ofertas_unificadas as ou
 from imagenes_carpeta import url_imagen_carpeta
 from nombres import quitar_5g, clave_nombre, nombre_original, es_excluido
 import re
@@ -1786,30 +1787,30 @@ def _num_meta(meta: dict, key: str) -> int:
 def sincronizar(remotos):
     print("\n--- FASE 2: SINCRONIZANDO SAMSUNG ---", flush=True)
     cache_categorias = obtener_todas_las_categorias()
-    locales = cargar_locales_samsung()
+    locales_wc = ou.cargar_catalogo_wc(wcapi)
+    if locales_wc is None:
+        print("❌ No se pudo leer WooCommerce. No se crea, actualiza ni retira nada.", flush=True)
+        return
 
-    print(f"📦 Productos Samsung existentes en la web: {len(locales)}", flush=True)
+    idx_variantes = ou.indexar_catalogo_por_variante(locales_wc)
+    propios_samsung = ou.productos_con_origen(locales_wc, "samsung")
+    origen_urls = {"samsung": ID_IMPORTACION}
+
+    print(f"📦 Productos con ofertas Samsung en la web: {len(propios_samsung)}", flush=True)
     print(f"📦 Productos remotos Samsung a procesar: {len(remotos)}", flush=True)
 
-    remote_by_key = {r["source_key"]: r for r in remotos}
-    local_by_key = {build_local_key(l): l for l in locales}
-
-    # 1) Obsoletos (solo si la lectura de hoy es fiable; a la papelera, recuperable)
-    _pend = [(k, l) for k, l in local_by_key.items() if k not in remote_by_key]
-    if _pend and (len(remotos) == 0 or (len(_pend) >= 10 and len(_pend) > 0.4 * max(len(local_by_key), 1))):
-        print(f"\n🧹 Obsoletos: {len(_pend)} sin aparecer, pero la lectura de hoy parece incompleta ({len(remotos)} remotos). No se retira nada.", flush=True)
-        _pend = []
-    for key, local in _pend:
-        try:
-            wcapi.delete(f"products/{local['id']}", params={"force": False})
-            summary_eliminados.append({"nombre": local["nombre"], "id": local["id"]})
-            print(f"🗑️ ELIMINADO (obsoleto) -> {local['nombre']} (ID: {local['id']})", flush=True)
-        except Exception as e:
-            print(f"❌ Error eliminando obsoleto {local['nombre']}: {e}", flush=True)
-            summary_fallidos.append({"nombre": local["nombre"], "id": local["id"], "error": str(e)})
-
-    # 2) Crear / actualizar
+    # Deduplicar remotos por variante (si hubiera duplicados, gana el precio más bajo)
+    remotos_por_var = {}
     for r in remotos:
+        kv = ou.clave_variante(r["nombre"], r["memoria"], r["capacidad"])
+        prev = remotos_por_var.get(kv)
+        if prev is None or ou.precio_num(r.get("precio_actual")) < ou.precio_num(prev.get("precio_actual")):
+            remotos_por_var[kv] = r
+
+    vistos_ids = set()
+
+    # 1) Crear / actualizar / fusionar
+    for kv, r in remotos_por_var.items():
         try:
             print("-" * 60, flush=True)
             print(f"Detectado {r.get('nombre', '(sin nombre)')}", flush=True)
@@ -1837,7 +1838,7 @@ def sincronizar(remotos):
             url_con_afiliado = unir_afiliado(url_base, AFF_RAW) if AFF_RAW else (url_base.rstrip("/") + "/")
             url_oferta = acortar_url(url_con_afiliado)
 
-            match = local_by_key.get(r["source_key"])
+            match = idx_variantes.get(kv)
             id_padre, id_hijo = resolver_jerarquia(r["nombre"], cache_categorias)
             img_final_producto = seleccionar_imagen_subcategoria(cache_categorias, id_padre, id_hijo)
             img_final_producto = url_imagen_carpeta(r["nombre"]) or img_final_producto
@@ -1854,62 +1855,46 @@ def sincronizar(remotos):
             print("17) Encolado para comparar con base de datos...", flush=True)
             print("-" * 60, flush=True)
 
+            oferta = {
+                "tienda": FUENTE,
+                "precio": r.get("precio_actual", 0),
+                "precio_anterior": r.get("precio_original", 0),
+                "cupon": r.get("codigo_descuento", CODIGO_DESCUENTO_DEFAULT),
+                "url_oferta": url_oferta,
+                "url_venta_larga": url_con_afiliado,
+                "enlace_importado": url_base,
+                "url_limpia": url_base,
+                "enviado_desde": r.get("enviado_desde", ENVIADO_DESDE),
+                "version": r.get("version", VERSION),
+            }
+
             if match:
-                meta = match["meta"]
-                cambios = []
-                payload = {"meta_data": []}
-
-                if str(match.get("nombre", "")) != r["nombre"]:
-                    cambios.append(f"nombre: {match.get('nombre', '')} -> {r['nombre']}")
-                    payload["name"] = r["nombre"]
-
-                price_cur_old = _num_meta(meta, "precio_actual")
-                price_org_old = _num_meta(meta, "precio_original")
-                price_cur_new = int(r.get("precio_actual") or 0)
-                price_org_new = int(r.get("precio_original") or 0)
-
-                if price_cur_new != price_cur_old:
-                    cambios.append(f"precio_actual: {price_cur_old} -> {price_cur_new}")
-                    payload["sale_price"] = str(price_cur_new)
-                    payload["meta_data"].append({"key": "precio_actual", "value": str(price_cur_new)})
-
-                if price_org_new != price_org_old:
-                    cambios.append(f"precio_original: {price_org_old} -> {price_org_new}")
-                    payload["regular_price"] = str(price_org_new)
-                    payload["meta_data"].append({"key": "precio_original", "value": str(price_org_new)})
-
-                compare_meta = {
-                    "codigo_de_descuento": r.get("codigo_descuento", CODIGO_DESCUENTO_DEFAULT),
-                    "enviado_desde": r.get("enviado_desde", ENVIADO_DESDE),
-                    "enviado_desde_tg": r.get("enviado_desde_tg", ENVIADO_DESDE_TG),
-                    "version": r.get("version", VERSION),
-                    "url_sin_acortar_con_mi_afiliado": url_con_afiliado,
-                    "url_oferta": url_oferta,
-                    "url_importada_sin_afiliado": url_base,
-                    "url_oferta_sin_acortar": r.get("url_oferta_sin_acortar", url_base),
-                    "_odm_source_model_code": r.get("model_code", ""),
-                }
-                for k, v in compare_meta.items():
-                    if str(meta.get(k, "")) != str(v):
-                        cambios.append(f"{k}: {meta.get(k, '')} -> {v}")
-                        payload["meta_data"].append({"key": k, "value": v})
-
+                vistos_ids.add(match["id"])
+                meta = {m.get("key"): str(m.get("value", "")) for m in (match.get("meta_data") or []) if isinstance(m, dict)}
+                extra_fields = {}
+                extra_meta = []
                 current_img_meta = str(meta.get("imagen_producto", "") or "")
-                if img_final_producto and current_img_meta != str(img_final_producto):
-                    cambios.append(f"imagen_producto: {current_img_meta or '-'} -> {img_final_producto}")
-                    payload["meta_data"].append({"key": "imagen_producto", "value": img_final_producto})
-                    payload["images"] = [{"src": img_final_producto}]
-                elif img_final_producto and not match.get("tiene_foto"):
-                    # El meta ya coincide pero el producto no tiene foto destacada: se repone.
-                    cambios.append("foto (faltaba)")
-                    payload["images"] = [{"src": img_final_producto}]
+                if img_final_producto and (not match.get("images") or (url_imagen_carpeta(r["nombre"]) and current_img_meta != str(img_final_producto))):
+                    extra_fields["images"] = [{"src": img_final_producto}]
+                    extra_meta.append({"key": "imagen_producto", "value": img_final_producto})
 
-                if cambios:
-                    wcapi.put(f"products/{match['id']}", payload)
-                    summary_actualizados.append({"nombre": r["nombre"], "id": match["id"], "cambios": cambios})
-                    print(f"🔄 ACTUALIZADO -> {r['nombre']} (ID: {match['id']})", flush=True)
+                estado, cambios = ou.fusionar_origen_en_producto(
+                    wcapi,
+                    match,
+                    "samsung",
+                    [oferta],
+                    origen_urls=origen_urls,
+                    extra_fields=extra_fields,
+                    extra_meta=extra_meta,
+                )
+                if estado == "actualizado":
+                    summary_actualizados.append({"nombre": match.get("name", r["nombre"]), "id": match["id"], "cambios": cambios})
+                    print(f"🔄 ACTUALIZADO/FUSIONADO -> {match.get('name', r['nombre'])} (ID: {match['id']}): {', '.join(cambios)}", flush=True)
+                elif estado == "sin_cambios":
+                    summary_ignorados.append({"nombre": match.get("name", r["nombre"]), "id": match["id"]})
                 else:
-                    summary_ignorados.append({"nombre": r["nombre"], "id": match["id"]})
+                    summary_fallidos.append(r.get("nombre", "desconocido"))
+                    print(f"⚠️ Error actualizando {match.get('name', r['nombre'])} (ID: {match['id']}): {cambios}", flush=True)
                 continue
 
             data = {
@@ -1941,7 +1926,7 @@ def sincronizar(remotos):
                     {"key": "version", "value": r.get("version", VERSION)},
                     {"key": "_odm_source_key", "value": r["source_key"]},
                     {"key": "_odm_source_model_code", "value": r.get("model_code", "")},
-                ],
+                ] + ou.meta_inicial_ofertas("samsung", [oferta], origen_urls=origen_urls),
             }
 
             intentos = 0
@@ -1955,6 +1940,8 @@ def sincronizar(remotos):
                     if res.status_code in (200, 201):
                         prod = res.json()
                         creado = True
+                        vistos_ids.add(prod.get("id"))
+                        idx_variantes[kv] = prod
                         summary_creados.append({"nombre": r["nombre"], "id": prod.get("id")})
                         print(f"CREADO -> {r['nombre']} (ID: {prod.get('id')})", flush=True)
 
@@ -1983,6 +1970,24 @@ def sincronizar(remotos):
         except Exception as e:
             summary_fallidos.append(r.get("nombre", "desconocido"))
             print(f"ERROR en {r.get('nombre', '?')}: {e}", flush=True)
+
+    # 2) Obsoletos Samsung (retira solo el bloque 'samsung'; si quedan otros orígenes, no se borra el producto)
+    _pend = [l for l in propios_samsung if l["id"] not in vistos_ids]
+    if _pend and (len(remotos_por_var) == 0 or (len(_pend) >= 10 and len(_pend) > 0.4 * max(len(propios_samsung), 1))):
+        print(f"\n🧹 Obsoletos: {len(_pend)} sin aparecer, pero la lectura de hoy parece incompleta ({len(remotos_por_var)} remotos). No se retira nada.", flush=True)
+        _pend = []
+    for local in _pend:
+        try:
+            est_ret, camb_ret = ou.retirar_origen_de_producto(wcapi, local, "samsung", origen_urls=origen_urls)
+            if est_ret == "papelera":
+                summary_eliminados.append({"nombre": local.get("name", ""), "id": local["id"]})
+                print(f"🗑️ ELIMINADO (obsoleto) -> {local.get('name', '')} (ID: {local['id']})", flush=True)
+            elif est_ret == "reducido":
+                summary_actualizados.append({"nombre": local.get("name", ""), "id": local["id"], "cambios": ["retirada oferta Samsung"] + camb_ret})
+                print(f"🔄 RETIRADA OFERTA SAMSUNG (siguen otras tiendas) -> {local.get('name', '')} (ID: {local['id']})", flush=True)
+        except Exception as e:
+            print(f"❌ Error eliminando obsoleto {local.get('name', '')}: {e}", flush=True)
+            summary_fallidos.append({"nombre": local.get("name", ""), "id": local["id"], "error": str(e)})
 
     hoy_fmt = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     print("============================================================", flush=True)

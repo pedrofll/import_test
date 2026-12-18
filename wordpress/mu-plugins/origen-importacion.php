@@ -18,10 +18,14 @@ function odm_origenes() {
 }
 
 function odm_etiqueta_origen($valor) {
+    if ($valor === '') { return '—'; }
+    $encontrados = array();
     foreach (odm_origenes() as $o) {
-        if ($valor !== '' && stripos($valor, $o[1]) !== false) { return $o[0]; }
+        if (stripos($valor, $o[1]) !== false && !in_array($o[0], $encontrados, true)) {
+            $encontrados[] = $o[0];
+        }
     }
-    return $valor !== '' ? $valor : '—';
+    return $encontrados ? implode(' + ', $encontrados) : $valor;
 }
 
 function odm_ofertas_tiendas($post_id) {

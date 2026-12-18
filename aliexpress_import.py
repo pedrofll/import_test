@@ -17,6 +17,7 @@ from datetime import datetime
 
 import aliexpress_api as ali
 import aliexpress_ficha as ficha
+import ofertas_unificadas as ou
 import phonehouse as ph          # reutiliza WooCommerce, categorías, imágenes y el acortador
 from nombres import nombre_original
 from imagenes_carpeta import url_imagen_carpeta
@@ -119,10 +120,23 @@ def main():
     for motivo, lst in sorted(descartes.items(), key=lambda x: -len(x[1])):
         print(f"   ❌ {motivo}: {len(lst)}", flush=True)
 
-    propios, ajenos = cargar_productos_web()
-    print(f"📦 En la web con importado_de='{ID_IMPORTACION}': {len(propios)} | AliExpress de otros importadores: {len(ajenos)}", flush=True)
+    locales_wc = ou.cargar_catalogo_wc(wcapi)
+    if locales_wc is None:
+        print("❌ No se pudo leer WooCommerce. No se crea, actualiza ni retira nada.", flush=True)
+        return
+    idx_variantes = ou.indexar_catalogo_por_variante(locales_wc)
+    propios = ou.productos_con_origen(locales_wc, "aliexpress")
+    origen_urls = {"aliexpress": ID_IMPORTACION}
+    print(f"📦 En la web: {len(locales_wc)} productos totales | {len(propios)} con oferta de '{ID_IMPORTACION}'", flush=True)
 
-    por_item = {l["item"]: l for l in propios if l["item"]}
+    # Deduplicar remotos por variante (modelo + memoria + capacidad): si hay varios anuncios, se queda el más barato.
+    remotos_por_var = {}
+    for r in remotos:
+        kv = ou.clave_variante(r["nombre"], r["memoria"], r["capacidad"])
+        prev = remotos_por_var.get(kv)
+        if prev is None or ou.precio_num(r["precio_actual"]) < ou.precio_num(prev["precio_actual"]):
+            remotos_por_var[kv] = r
+
     creados, actualizados, ignorados, ya_existen, saltados_tope, fallidos, precio_raro = [], [], [], [], [], [], []
     vistos_ids = set()
     rechazados_ficha, fichas_abiertas, ilegibles_seguidas = [], [0], [0]
@@ -149,57 +163,81 @@ def main():
         return c['ok']
     cache_categorias = ph.obtener_todas_las_categorias() if MODO_PUBLICAR else []
 
-    for r in remotos:
-        item = r["id_item"]
+    for kv, r in remotos_por_var.items():
         try:
-            if item in ajenos and item not in por_item:
-                a = ajenos[item]
-                ya_existen.append((r["nombre"], a["nombre"], a["importado_de"]))
-                continue
-
-            match = por_item.get(item)
+            match = idx_variantes.get(kv)
             if match:
                 vistos_ids.add(match["id"])
-                try:
-                    p_acf = int(float(match["meta"].get("precio_actual", 0) or 0))
-                    p_orig = int(float(match["meta"].get("precio_original", 0) or 0))
-                except Exception:
-                    p_acf = p_orig = 0
-                cambios = []
-                if r["precio_actual"] != p_acf:
-                    cambios.append(f'precio_actual: {p_acf}€ -> {r["precio_actual"]}€')
-                if r["precio_original"] != p_orig:
-                    cambios.append(f'precio_original: {p_orig}€ -> {r["precio_original"]}€')
-                if match["nombre"] != r["nombre"] or match["meta"].get("memoria", "") != r["memoria"]:
-                    cambios.append(f'nombre/memoria: {match["nombre"]} {match["meta"].get("memoria","")} -> {r["nombre"]} {r["memoria"]}')
+                por_org_prev = ou.leer_ofertas_por_origen(match)
+                # Comprobar sensatez del precio frente a otras tiendas del mismo producto
+                otros_precios = sorted(
+                    ou.precio_num(o.get("precio"))
+                    for org_k, lst_o in por_org_prev.items()
+                    if org_k != "aliexpress"
+                    for o in lst_o
+                    if ou.precio_num(o.get("precio")) < float("inf")
+                )
+                if otros_precios:
+                    _ref = otros_precios[len(otros_precios) // 2]
+                    if r["precio_actual"] > _ref * ali.RATIO_CARO or r["precio_actual"] < _ref * ali.RATIO_BARATO:
+                        print(f"   ⛔ NO SE FUSIONA ({r['nombre']}): precio {r['precio_actual']}€ muy distinto al de las demás tiendas ({int(_ref)}€)", flush=True)
+                        precio_raro.append((r["nombre"], r["precio_actual"], int(_ref)))
+                        continue
+
+                ali_prev = por_org_prev.get("aliexpress") or []
+                p_prev_ali = ou.precio_num(ali_prev[0].get("precio")) if ali_prev else float("inf")
+                url_afiliado = r["url_afiliado"]
+
+                # Reutilizar enlace acortado previo si url_venta_larga no cambió
+                url_oferta = url_afiliado
+                if ali_prev and str(ali_prev[0].get("url_venta_larga", "")).strip() == url_afiliado and str(ali_prev[0].get("url_oferta", "")).startswith("https://is.gd/"):
+                    url_oferta = ali_prev[0]["url_oferta"]
+                elif MODO_PUBLICAR:
+                    url_oferta = ph.acortar_url(url_afiliado)
+
+                oferta = {
+                    "tienda": FUENTE,
+                    "precio": r["precio_actual"],
+                    "precio_anterior": r["precio_original"],
+                    "cupon": "OFERTA PROMO",
+                    "url_oferta": url_oferta,
+                    "url_venta_larga": url_afiliado,
+                    "enlace_importado": r["url_imp"],
+                    "url_limpia": r["url_imp"],
+                    "enviado_desde": ENVIADO_DESDE,
+                    "version": r["version"],
+                }
+
+                extra_fields = {}
+                extra_meta = []
+                meta_m = {m.get("key"): str(m.get("value", "")) for m in (match.get("meta_data") or []) if isinstance(m, dict)}
                 img_nueva = url_imagen_carpeta(r["nombre"]) or ""
-                if img_nueva and (match["meta"].get("imagen_producto", "") != img_nueva or not match.get("tiene_foto")):
-                    cambios.append("foto: se pone la de la carpeta imagenes/")
-                if not cambios:
+                if img_nueva and (meta_m.get("imagen_producto", "") != img_nueva or not match.get("images")):
+                    extra_fields["images"] = [{"src": img_nueva}]
+                    extra_meta.append({"key": "imagen_producto", "value": img_nueva})
+
+                # Verificar ficha solo si es oferta nueva de AliExpress o cambió el precio
+                if abs(r["precio_actual"] - p_prev_ali) >= 0.5 and not verificar(r):
+                    print(f"   ⛔ NO SE FUSIONA ({r['nombre']}): el precio no se pudo confirmar en la ficha", flush=True)
+                    continue
+
+                estado, cambios = ou.fusionar_origen_en_producto(
+                    wcapi,
+                    match,
+                    "aliexpress",
+                    [oferta],
+                    origen_urls=origen_urls,
+                    extra_fields=extra_fields,
+                    extra_meta=extra_meta,
+                    dry_run=(not MODO_PUBLICAR),
+                )
+                if estado == "sin_cambios":
                     ignorados.append(r["nombre"])
-                    continue
-                print(f"🔄 {'ACTUALIZANDO' if MODO_PUBLICAR else 'ACTUALIZARÍA'}: {r['nombre']} ({', '.join(cambios)})", flush=True)
-                if r["precio_actual"] != p_acf and not verificar(r):
-                    print("   ⛔ NO SE ACTUALIZA: el precio no se pudo confirmar en la ficha", flush=True)
-                    continue
-                if MODO_PUBLICAR:
-                    payload = {
-                        "regular_price": str(r["precio_original"]),
-                        "sale_price": str(r["precio_actual"]),
-                        "name": r["nombre"],
-                        "meta_data": [
-                            {"key": "precio_actual", "value": str(r["precio_actual"])},
-                            {"key": "precio_original", "value": str(r["precio_original"])},
-                            {"key": "memoria", "value": r["memoria"]},
-                            {"key": "capacidad", "value": r["capacidad"]},
-                            {"key": "nombre_movil_final", "value": r["nombre"]},
-                        ],
-                    }
-                    if img_nueva and (match["meta"].get("imagen_producto", "") != img_nueva or not match.get("tiene_foto")):
-                        payload["images"] = [{"src": img_nueva}]
-                        payload["meta_data"].append({"key": "imagen_producto", "value": img_nueva})
-                    wcapi.put(f'products/{match["id"]}', payload)
-                actualizados.append((r["nombre"], cambios))
+                elif estado == "actualizado":
+                    print(f"🔄 {'FUSIONADO/ACTUALIZADO' if MODO_PUBLICAR else 'FUSIONARÍA'}: {match.get('name', r['nombre'])} (ID {match['id']}) ({', '.join(cambios)})", flush=True)
+                    actualizados.append((r["nombre"], cambios))
+                else:
+                    fallidos.append(r["nombre"])
                 continue
 
             # --- producto nuevo ---
@@ -219,17 +257,6 @@ def main():
             print(f"   afiliado: {url_afiliado}", flush=True)
             print(f"   oferta:   {url_oferta}", flush=True)
             print(f"   imagen:   {r['img']}", flush=True)
-            _iguales = AJENOS_CLAVE.get((r["nombre"].strip().lower(), r["memoria"], r["capacidad"]))
-            if _iguales:
-                print(f"   ℹ️ Ya hay en la web el mismo móvil (nombre+memoria+capacidad) de: "
-                      f"{', '.join(sorted(set(f'{f} {p}€' for f, p in _iguales)))}", flush=True)
-                _precios = sorted(p for _, p in _iguales if p)
-                if _precios:
-                    _ref = _precios[len(_precios) // 2]
-                    if r["precio_actual"] > _ref * ali.RATIO_CARO or r["precio_actual"] < _ref * ali.RATIO_BARATO:
-                        print(f"   ⛔ NO SE CREA: precio {r['precio_actual']}€ muy distinto al de la web para el mismo móvil ({_ref}€)", flush=True)
-                        precio_raro.append((r["nombre"], r["precio_actual"], _ref))
-                        continue
 
             if not verificar(r):
                 print("   ⛔ NO SE CREA: no supera la comprobación de la ficha", flush=True)
@@ -238,6 +265,19 @@ def main():
             if not MODO_PUBLICAR:
                 creados.append(r["nombre"])
                 continue
+
+            oferta_nueva = {
+                "tienda": FUENTE,
+                "precio": r["precio_actual"],
+                "precio_anterior": r["precio_original"],
+                "cupon": "OFERTA PROMO",
+                "url_oferta": url_oferta,
+                "url_venta_larga": url_afiliado,
+                "enlace_importado": r["url_imp"],
+                "url_limpia": r["url_imp"],
+                "enviado_desde": ENVIADO_DESDE,
+                "version": r["version"],
+            }
 
             id_padre, id_hijo = ph.resolver_jerarquia(r["nombre"], cache_categorias)
             img_subcat = ph.obtener_imagen_categoria(cache_categorias, id_hijo)
@@ -264,7 +304,7 @@ def main():
                     {"key": "fuente", "value": FUENTE},
                     {"key": "precio_actual", "value": str(r["precio_actual"])},
                     {"key": "precio_original", "value": str(r["precio_original"])},
-                    {"key": "codigo_de_descuento", "value": ""},
+                    {"key": "codigo_de_descuento", "value": "OFERTA PROMO"},
                     {"key": "enviado_desde", "value": ENVIADO_DESDE},
                     {"key": "enviado_desde_tg", "value": ENVIADO_DESDE_TG},
                     {"key": "enlace_de_compra_importado", "value": r["url_imp"]},
@@ -273,7 +313,7 @@ def main():
                     {"key": "url_oferta", "value": url_oferta},
                     {"key": "imagen_producto", "value": r.get("img", "")},
                     {"key": "version", "value": r["version"]},
-                ],
+                ] + ou.meta_inicial_ofertas("aliexpress", [oferta_nueva], origen_urls=origen_urls),
             }
             ok = False
             for intento in range(1, 4):
@@ -282,6 +322,7 @@ def main():
                     prod = res.json()
                     ok = True
                     vistos_ids.add(prod.get("id"))
+                    idx_variantes[kv] = prod
                     creados.append(r["nombre"])
                     print(f"✅ CREADO -> ID: {prod.get('id')}", flush=True)
                     try:
@@ -299,18 +340,27 @@ def main():
             fallidos.append(r["nombre"])
             print(f"❌ ERROR en {r.get('nombre','?')}: {e}", flush=True)
 
-    # --- obsoletos (solo propios) ---
+    # --- obsoletos (retira solo el bloque 'aliexpress'; si quedan otros orígenes, no borra el producto) ---
     retirados = []
     obsoletos = [l for l in propios if l["id"] not in vistos_ids]
     if FUENTE_EXCEL:
         print("\n🧹 Con la fuente Excel no se retiran obsoletos (el Excel es una selección parcial).", flush=True)
         obsoletos = []
-    elif MODO_PUBLICAR:
-        retirados = ph.retirar_obsoletos(propios, vistos_ids, len(remotos), lista_completa=True, minimo=10, ratio=0.4)
     elif obsoletos:
-        print(f"\n🧹 Retiraría {len(obsoletos)} productos propios que ya no aparecen:", flush=True)
-        for l in obsoletos:
-            print(f"   - {l['nombre']} (ID {l['id']})", flush=True)
+        if len(remotos_por_var) < 10 or len(remotos_por_var) < 0.4 * max(len(propios), 1):
+            print(f"\n🧹 Obsoletos: la lectura de hoy parece incompleta ({len(remotos_por_var)} frente a {len(propios)}). No se retira nada.", flush=True)
+            obsoletos = []
+        else:
+            for l in obsoletos:
+                est_ret, camb_ret = ou.retirar_origen_de_producto(
+                    wcapi, l, "aliexpress", origen_urls=origen_urls, dry_run=(not MODO_PUBLICAR)
+                )
+                if est_ret == "papelera":
+                    retirados.append(l)
+                    print(f"   🧹 {'RETIRADO' if MODO_PUBLICAR else 'RETIRARÍA'} (papelera): {l.get('name', '')} (ID {l['id']})", flush=True)
+                elif est_ret == "reducido":
+                    actualizados.append((l.get("name", ""), ["retirada oferta AliExpress"] + camb_ret))
+                    print(f"   🔄 {'RETIRADA OFERTA ALIEXPRESS' if MODO_PUBLICAR else 'RETIRARÍA OFERTA ALIEXPRESS'} (siguen otras tiendas): {l.get('name', '')} (ID {l['id']})", flush=True)
 
     print("\n" + "=" * 60, flush=True)
     print(f"📋 RESUMEN ({'PUBLICAR' if MODO_PUBLICAR else 'ENSAYO'}) {datetime.now().strftime('%Y-%m-%d %H:%M')}", flush=True)

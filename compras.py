@@ -2,6 +2,7 @@
 import os
 from imagenes_carpeta import url_imagen_carpeta
 import afiliados
+import ofertas_unificadas as ou
 from nombres import quitar_5g, clave_nombre, nombre_original, es_excluido
 import time
 import requests
@@ -1706,22 +1707,9 @@ def sincronizar(remotos):
         except Exception:
             pass
 
-    propios_en_wc = []
-    for p in locales_wc:
-        meta = {m.get('key'): m.get('value') for m in (p.get('meta_data') or []) if isinstance(m, dict)}
-        imp = _norm_import_id(str(meta.get('importado_de', '') or ''))
-        if imp == ID_IMPORTACION_NORM:
-            propios_en_wc.append(p)
-
-    # Productos de OTROS orígenes (china, Telegram, tradin...): misma variante y misma tienda = no se duplica.
-    # Distinta tienda sí se crea: hay una tarjeta por tienda.
-    otros_idx = {}
-    for p in locales_wc:
-        meta_o = {m.get('key'): m.get('value') for m in (p.get('meta_data') or []) if isinstance(m, dict)}
-        if _norm_import_id(str(meta_o.get('importado_de', '') or '')) == ID_IMPORTACION_NORM:
-            continue
-        k = (_nombre_clave(str(p.get('name', ''))), _gb(meta_o.get('memoria')), _gb(meta_o.get('capacidad')), _tienda_clave(str(meta_o.get('fuente', ''))))
-        otros_idx.setdefault(k, (p['id'], str(meta_o.get('importado_de', ''))))
+    propios_en_wc = ou.productos_con_origen(locales_wc, "compras")
+    idx_variantes = ou.indexar_catalogo_por_variante(locales_wc)
+    origen_urls = {"compras": ID_IMPORTACION_NORM}
 
     for _r in remotos:
         _ic = url_imagen_carpeta(_r['nombre'])
@@ -1730,137 +1718,69 @@ def sincronizar(remotos):
             _r['imagen_carpeta'] = _ic
 
     _n_remotos_inicial = len(remotos)
-    _obsoletos_pend = []
-    for local in propios_en_wc:
-        meta = {m['key']: str(m['value']) for m in local.get('meta_data', [])}
-        
-        match_remoto = next((r for r in remotos if clave_nombre(r['nombre']) == clave_nombre(local['name']) and 
-                             str(r['ram']).lower() == str(meta.get('memoria', '')).lower() and 
-                             str(r['rom']).lower() == str(meta.get('capacidad', '')).lower()), None)
-        
-        if match_remoto:
-            cambios = []
-            update_data = {"meta_data": []}
-            ofertas_estables, ofertas_json = _estabilizar_enlaces_ofertas(
-                match_remoto.get('ofertas_tiendas') or [], meta.get('ofertas_tiendas', '')
-            )
-            if ofertas_estables and ofertas_estables[0].get('url_oferta'):
-                match_remoto['url_oferta'] = ofertas_estables[0]['url_oferta']
+    vistos_ids = set()
 
-            if _unescape(str(local.get('name', ''))) != match_remoto['nombre']:
-                cambios.append(f"nombre ({local.get('name')} -> {match_remoto['nombre']})")
-                update_data["name"] = match_remoto['nombre']
-                try:
-                    _cp, _ch, _ = resolver_jerarquia(match_remoto['nombre'], cache_categorias)
-                    update_data["categories"] = [{"id": _cp}, {"id": _ch}]
-                    cambios.append("categoría")
-                except Exception as e:
-                    print(f"   ⚠️ {match_remoto['nombre']}: no se pudo cambiar de categoría ({e}).", flush=True)
-            _ic = match_remoto.get('imagen_carpeta')
-            if _ic and meta.get('imagen_carpeta', '') != _ic:
-                cambios.append("foto (carpeta)")
-                update_data["images"] = [{"src": _ic}]
-                update_data["meta_data"].append({"key": "imagen_carpeta", "value": _ic})
-                update_data["meta_data"].append({"key": "foto_origen", "value": "carpeta"})
-            
-            if (not _ic) and (not local.get('images')) and match_remoto.get('imagen'):
-                cambios.append("foto (faltaba)")
-                update_data["images"] = [{"src": match_remoto['imagen']}]
-            if str(meta.get('omv_sin_foto', '')) == '1' and local.get('status') == 'draft' and ("images" in update_data or local.get('images')):
-                cambios.append("ya tiene foto: se publica")
-                update_data["status"] = "publish"
-                update_data["meta_data"].append({"key": "omv_sin_foto", "value": "0"})
+    # 1. ACTUALIZAR O FUSIONAR EN PRODUCTOS EXISTENTES (DE COMPRAS O DE OTROS ORÍGENES)
+    remotos_nuevos = []
+    for r in remotos:
+        kv = ou.clave_variante(r['nombre'], r['ram'], r['rom'])
+        local = idx_variantes.get(kv)
+        if not local:
+            remotos_nuevos.append(r)
+            continue
 
+        vistos_ids.add(local['id'])
+        meta = {m['key']: str(m['value']) for m in local.get('meta_data', []) if isinstance(m, dict) and 'key' in m}
+        extra_fields = {}
+        extra_meta = []
+
+        if _unescape(str(local.get('name', ''))) != r['nombre'] and meta.get('importado_de', '').strip().rstrip('/') == ID_IMPORTACION_NORM:
+            extra_fields["name"] = r['nombre']
             try:
-                if float(match_remoto['p_act']) != float(meta.get('precio_actual', 0)):
-                    cambios.append(f"precio_actual ({meta.get('precio_actual')} -> {match_remoto['p_act']})")
-                    update_data["sale_price"] = str(match_remoto['p_act'])
-                    update_data["meta_data"].append({"key": "precio_actual", "value": str(match_remoto['p_act'])})
-            except Exception:
-                pass
-            
-            try:
-                if float(match_remoto['p_reg']) != float(meta.get('precio_original', 0)):
-                    cambios.append(f"precio_original ({meta.get('precio_original')} -> {match_remoto['p_reg']})")
-                    update_data["regular_price"] = str(match_remoto['p_reg'])
-                    update_data["meta_data"].append({"key": "precio_original", "value": str(match_remoto['p_reg'])})
-            except Exception:
-                pass
+                _cp, _ch, _ = resolver_jerarquia(r['nombre'], cache_categorias)
+                extra_fields["categories"] = [{"id": _cp}, {"id": _ch}]
+            except Exception as e:
+                print(f"   ⚠️ {r['nombre']}: no se pudo cambiar de categoría ({e}).", flush=True)
 
-            if str(match_remoto.get('fuente') or '') != meta.get('fuente', ''):
-                cambios.append(f"fuente ({meta.get('fuente')} -> {match_remoto['fuente']})")
-                update_data["meta_data"].append({"key": "fuente", "value": str(match_remoto['fuente'])})
+        _ic = r.get('imagen_carpeta')
+        if _ic and meta.get('imagen_carpeta', '') != _ic:
+            extra_fields["images"] = [{"src": _ic}]
+            extra_meta.append({"key": "imagen_carpeta", "value": _ic})
+            extra_meta.append({"key": "foto_origen", "value": "carpeta"})
+        elif (not _ic) and (not local.get('images')) and r.get('imagen'):
+            extra_fields["images"] = [{"src": r['imagen']}]
 
-            if str(match_remoto.get('ver') or '') and str(match_remoto.get('ver')) != meta.get('version', ''):
-                cambios.append(f"version ({meta.get('version')} -> {match_remoto['ver']})")
-                update_data["meta_data"].append({"key": "version", "value": str(match_remoto['ver'])})
+        if str(meta.get('omv_sin_foto', '')) == '1' and local.get('status') == 'draft' and ("images" in extra_fields or local.get('images')):
+            extra_fields["status"] = "publish"
+            extra_meta.append({"key": "omv_sin_foto", "value": "0"})
 
-            _enl = False
-            for _campo in ("url_importada_sin_afiliado", "url_sin_acortar_con_mi_afiliado"):
-                _nuevo = str(match_remoto.get(_campo) or "")
-                if _nuevo and _nuevo != meta.get(_campo, ""):
-                    cambios.append(f"enlace ({_campo})")
-                    update_data["meta_data"].append({"key": _campo, "value": _nuevo})
-                    _enl = True
-            # Enlace de compra guardado sin acortar (o roto): se vuelve a escribir el acortado correcto
-            _of_nuevo = str(match_remoto.get('url_oferta') or "")
-            if (not _enl and _of_nuevo.startswith("https://www.amazon.")
-                    and str(meta.get('url_oferta', '')) != _of_nuevo):
-                cambios.append("enlace de compra (Amazon directo, sin acortador)")
-                _enl = True
-            if (not _enl and _of_nuevo.startswith("https://is.gd/")
-                    and str(meta.get('url_oferta', '')) != _of_nuevo
-                    and not str(meta.get('url_oferta', '')).startswith("https://is.gd/")):
-                cambios.append("enlace de compra (se acorta)")
-                _enl = True
-            if _enl:
-                update_data["meta_data"].append({"key": "url_oferta", "value": match_remoto['url_oferta']})
-                update_data["meta_data"].append({"key": "url_oferta_sin_acortar", "value": match_remoto['url_exp']})
-                update_data["meta_data"].append({"key": "enlace_de_compra_importado", "value": match_remoto['url_imp']})
-
-            _cup = str(match_remoto.get('cup') or "")
-            if _cup and _cup != meta.get('codigo_de_descuento', ''):
-                cambios.append(f"codigo_de_descuento ({meta.get('codigo_de_descuento')} -> {_cup})")
-                update_data["meta_data"].append({"key": "codigo_de_descuento", "value": _cup})
-            _env = str(match_remoto.get('enviado_desde') or "")
-            if _env and _env != meta.get('enviado_desde', ''):
-                cambios.append(f"enviado_desde ({meta.get('enviado_desde')} -> {_env})")
-                update_data["meta_data"].append({"key": "enviado_desde", "value": _env})
-
-            if str(meta.get('ausente_runs', '0') or '0') not in ('0', ''):
-                cambios.append("vuelve a aparecer")
-                update_data["meta_data"].append({"key": "ausente_runs", "value": "0"})
-
-            if match_remoto['enviado_desde_tg'] != meta.get('enviado_desde_tg'):
-                cambios.append(f"enviado_desde_tg ({meta.get('enviado_desde_tg')} -> {match_remoto['enviado_desde_tg']})")
-                update_data["meta_data"].append({"key": "enviado_desde_tg", "value": match_remoto['enviado_desde_tg']})
-
-            if ofertas_json != meta.get('ofertas_tiendas', ''):
-                _prev_n = len(_parsear_ofertas_meta(meta.get('ofertas_tiendas', '')))
-                _new_n = len(ofertas_estables)
-                if _prev_n != _new_n:
-                    cambios.append(f"ofertas_tiendas ({_prev_n} -> {_new_n} tiendas)")
-                else:
-                    cambios.append(f"ofertas_tiendas ({_new_n} tiendas actualizadas)")
-                update_data["meta_data"].append({"key": "ofertas_tiendas", "value": ofertas_json})
-                update_data["meta_data"].append({"key": "tiendas_ofertas", "value": _tiendas_ofertas_str(ofertas_estables)})
-                update_data["meta_data"].append({"key": "num_tiendas", "value": str(_new_n)})
-            
-            if cambios:
-                wcapi.put(f"products/{local['id']}", update_data)
-                summary_actualizados.append({"nombre": local['name'], "id": local['id'], "cambios": cambios})
-                print(f"🔄 ACTUALIZADO -> {local['name']} (ID: {local['id']})")
-            else:
-                summary_ignorados.append({"nombre": local['name'], "id": local['id']})
-            
-            remotos.remove(match_remoto)
-        elif clave_nombre(local['name']) in _FICHAS_FALLIDAS:
-            # La ficha de este modelo no se pudo leer hoy: no sabemos si sus ofertas siguen, no se toca.
+        estado, cambios = ou.fusionar_origen_en_producto(
+            wcapi,
+            local,
+            "compras",
+            r.get('ofertas_tiendas') or [],
+            origen_urls=origen_urls,
+            extra_fields=extra_fields,
+            extra_meta=extra_meta,
+        )
+        if estado == "actualizado":
+            summary_actualizados.append({"nombre": local['name'], "id": local['id'], "cambios": cambios})
+            print(f"🔄 ACTUALIZADO/FUSIONADO -> {local['name']} (ID: {local['id']}): {', '.join(cambios)}", flush=True)
+        elif estado == "sin_cambios":
             summary_ignorados.append({"nombre": local['name'], "id": local['id']})
         else:
-            _obsoletos_pend.append(local)
+            print(f"   ⚠️ Error actualizando {local['name']} (ID: {local['id']}): {cambios}", flush=True)
 
-    # Obsoletos: se retiran solo si la lectura de hoy es fiable (evita vaciar la web si la página falla).
+    # 2. OBSOLETOS DE COMPRAS (retira solo el bloque 'compras'; si quedan otros orígenes, el producto sigue vivo)
+    _obsoletos_pend = []
+    for local in propios_en_wc:
+        if local['id'] in vistos_ids:
+            continue
+        if clave_nombre(local['name']) in _FICHAS_FALLIDAS:
+            summary_ignorados.append({"nombre": local['name'], "id": local['id']})
+            continue
+        _obsoletos_pend.append(local)
+
     if _obsoletos_pend:
         _n = len(_obsoletos_pend)
         if _n_remotos_inicial == 0:
@@ -1877,28 +1797,26 @@ def sincronizar(remotos):
                         _aus = 1
                     _pref_var = f"{local['name']}|{_m.get('memoria','')}|{_m.get('capacidad','')}|".lower()
                     if any(k.startswith(_pref_var) for k in _CLAVES_SOSPECHOSAS):
-                        _aus = OBSOLETO_TRAS_AUSENCIAS        # precio absurdo: no se espera un día más
+                        _aus = OBSOLETO_TRAS_AUSENCIAS
                         print(f"   🚫 Hoy llega con un precio sospechoso: se retira ya -> {local['name']} (ID: {local['id']})")
                     if _aus < OBSOLETO_TRAS_AUSENCIAS:
                         wcapi.put(f"products/{local['id']}", {"meta_data": [{"key": "ausente_runs", "value": str(_aus)}]})
                         print(f"⏳ Hoy no aparece ({_aus}/{OBSOLETO_TRAS_AUSENCIAS}); se retirará si mañana tampoco -> {local['name']} (ID: {local['id']})")
                         summary_ignorados.append({"nombre": local['name'], "id": local['id']})
                         continue
-                    wcapi.delete(f"products/{local['id']}", params={"force": False})  # a la papelera (recuperable)
-                    summary_eliminados.append({"nombre": local['name'], "id": local['id']})
-                    print(f"🗑️ RETIRADO (obsoleto, a la papelera) -> {local['name']} (ID: {local['id']})")
+                    est_ret, camb_ret = ou.retirar_origen_de_producto(wcapi, local, "compras", origen_urls=origen_urls)
+                    if est_ret == "papelera":
+                        summary_eliminados.append({"nombre": local['name'], "id": local['id']})
+                        print(f"🗑️ RETIRADO (obsoleto, a la papelera) -> {local['name']} (ID: {local['id']})")
+                    elif est_ret == "reducido":
+                        summary_actualizados.append({"nombre": local['name'], "id": local['id'], "cambios": ["retirado origen compras"] + camb_ret})
+                        print(f"🔄 RETIRADAS OFERTAS DE COMPRAS (siguen otros orígenes) -> {local['name']} (ID: {local['id']})")
                 except Exception as e:
                     print(f"   ⚠️ No se pudo retirar ID {local['id']}: {type(e).__name__}", flush=True)
 
-    for p in remotos:
+    # 3. CREAR SOLO LAS VARIANTES QUE NO EXISTEN EN NINGÚN ORIGEN
+    for p in remotos_nuevos:
         _ofertas_p = p.get('ofertas_tiendas') or []
-        if len(_ofertas_p) <= 1:
-            _k = (_nombre_clave(p['nombre']), _gb(p['ram']), _gb(p['rom']), _tienda_clave(p['fuente']))
-            if _k in otros_idx:
-                _id_o, _org_o = otros_idx[_k]
-                print(f"    ⏭️ {p['nombre']} {p['ram']}/{p['rom']} en {p['fuente']} ya existe en la web ({_org_o}, ID: {_id_o}). No se duplica.", flush=True)
-                summary_ignorados.append({"nombre": p['nombre'], "id": _id_o})
-                continue
         try:
             id_cat_padre, id_cat_hijo, _ = resolver_jerarquia(p['nombre'], cache_categorias)
         except Exception as e:
@@ -1925,10 +1843,7 @@ def sincronizar(remotos):
                 {"key": "url_oferta", "value": p['url_oferta']},
                 {"key": "enviado_desde", "value": p['enviado_desde']},
                 {"key": "enviado_desde_tg", "value": p['enviado_desde_tg']},
-                {"key": "ofertas_tiendas", "value": p.get('ofertas_tiendas_json', '[]')},
-                {"key": "tiendas_ofertas", "value": p.get('tiendas_ofertas', '')},
-                {"key": "num_tiendas", "value": str(len(_ofertas_p))}
-            ]
+            ] + ou.meta_inicial_ofertas("compras", _ofertas_p, origen_urls=origen_urls)
         }
         if not p['imagen']:
             data["meta_data"].append({"key": "omv_sin_foto", "value": "1"})
