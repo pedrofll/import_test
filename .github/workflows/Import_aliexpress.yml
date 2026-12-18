@@ -6,10 +6,10 @@ on:
       modo:
         description: "ensayo = no escribe nada en la web; publicar = crea/actualiza productos"
         type: choice
-        default: ensayo
+        default: publicar
         options:
-          - ensayo
           - publicar
+          - ensayo
       fuente:
         description: "api = búsqueda por API; excel = archivos del portal en aliexpress_excel/ (precio real de la ficha)"
         type: choice
@@ -19,7 +19,7 @@ on:
           - api
       max_crear:
         description: "Máximo de productos nuevos por ejecución (solo en modo publicar)"
-        default: "15"
+        default: "150"
 
 permissions:
   contents: read
