@@ -1562,9 +1562,9 @@ def _construir_oferta_dict(o):
         "precio": p_act,
         "precio_anterior": p_reg,
         "cupon": str(o.get("cup") or "OFERTA PROMO"),
-        "url_venta": str(o.get("url_oferta") or ""),
+        "url_oferta": str(o.get("url_oferta") or ""),
         "url_venta_larga": str(o.get("url_sin_acortar_con_mi_afiliado") or ""),
-        "url_importada": str(o.get("url_imp") or ""),
+        "enlace_importado": str(o.get("url_imp") or ""),
         "url_limpia": str(o.get("url_importada_sin_afiliado") or ""),
         "enviado_desde": str(o.get("enviado_desde") or ""),
         "version": str(o.get("ver") or ""),
@@ -1572,6 +1572,14 @@ def _construir_oferta_dict(o):
 
 def _serializar_ofertas(ofertas):
     return json.dumps(ofertas, ensure_ascii=False, separators=(",", ":"))
+
+def _tiendas_ofertas_str(ofertas):
+    nombres = []
+    for o in ofertas:
+        t = str(o.get("tienda") or "").strip()
+        if t and t not in nombres:
+            nombres.append(t)
+    return ("|" + "|".join(nombres) + "|") if nombres else ""
 
 def _parsear_ofertas_meta(raw):
     if not raw:
@@ -1590,7 +1598,7 @@ def _estabilizar_enlaces_ofertas(ofertas_nuevas, prev_json):
         if not isinstance(item, dict):
             continue
         larga = str(item.get("url_venta_larga") or "").strip()
-        corta = str(item.get("url_venta") or "").strip()
+        corta = str(item.get("url_oferta") or item.get("url_venta") or "").strip()
         if larga and corta and (corta.startswith("https://is.gd/") or corta.startswith("https://www.amazon.")):
             prev_short[larga] = corta
     estables = []
@@ -1598,14 +1606,18 @@ def _estabilizar_enlaces_ofertas(ofertas_nuevas, prev_json):
         copia = dict(item)
         larga = str(copia.get("url_venta_larga") or "").strip()
         if larga and larga in prev_short:
-            copia["url_venta"] = prev_short[larga]
+            copia["url_oferta"] = prev_short[larga]
         estables.append(copia)
     return estables, _serializar_ofertas(estables)
 
+def _es_amazon_fuente(fuente):
+    return (fuente or "").strip().lower() == "amazon"
+
 def _agrupar_ofertas_por_variante(lista_por_tienda):
     """Agrupa las ofertas por (modelo + memoria + capacidad), sin la tienda en la clave.
-    Devuelve un producto por grupo con precio_actual igual a la oferta más barata y
-    la lista ordenada de tiendas en 'ofertas_tiendas'."""
+    Devuelve un producto por grupo con precio_actual igual a la oferta más barata
+    (priorizando tiendas no-Amazon para no publicar precio de Amazon como precio de tarjeta)
+    y la lista ordenada de tiendas en 'ofertas_tiendas'."""
     grupos = {}
     for p in lista_por_tienda:
         k = (clave_nombre(p.get("nombre", "")), str(p.get("ram", "")).strip().lower(), str(p.get("rom", "")).strip().lower())
@@ -1620,7 +1632,11 @@ def _agrupar_ofertas_por_variante(lista_por_tienda):
             if tk not in por_tienda or _precio_num(o.get("p_act")) < _precio_num(por_tienda[tk].get("p_act")):
                 por_tienda[tk] = o
 
-        ofertas_ord = sorted(por_tienda.values(), key=lambda x: (_precio_num(x.get("p_act")), str(x.get("fuente", "")).lower()))
+        # Tiendas con precio visible primero (ordenadas por precio), Amazon al final (mismo criterio que omv_offers).
+        ofertas_ord = sorted(
+            por_tienda.values(),
+            key=lambda x: (1 if _es_amazon_fuente(x.get("fuente")) else 0, _precio_num(x.get("p_act")), str(x.get("fuente", "")).lower())
+        )
         if not ofertas_ord:
             continue
 
@@ -1643,6 +1659,7 @@ def _agrupar_ofertas_por_variante(lista_por_tienda):
         ofertas_tiendas = [_construir_oferta_dict(o) for o in ofertas_ord]
         mejor["ofertas_tiendas"] = ofertas_tiendas
         mejor["ofertas_tiendas_json"] = _serializar_ofertas(ofertas_tiendas)
+        mejor["tiendas_ofertas"] = _tiendas_ofertas_str(ofertas_tiendas)
         mejor["num_tiendas"] = len(ofertas_tiendas)
         productos_lista.append(mejor)
 
@@ -1720,8 +1737,8 @@ def sincronizar(remotos):
             ofertas_estables, ofertas_json = _estabilizar_enlaces_ofertas(
                 match_remoto.get('ofertas_tiendas') or [], meta.get('ofertas_tiendas', '')
             )
-            if ofertas_estables and ofertas_estables[0].get('url_venta'):
-                match_remoto['url_oferta'] = ofertas_estables[0]['url_venta']
+            if ofertas_estables and ofertas_estables[0].get('url_oferta'):
+                match_remoto['url_oferta'] = ofertas_estables[0]['url_oferta']
 
             if _unescape(str(local.get('name', ''))) != match_remoto['nombre']:
                 cambios.append(f"nombre ({local.get('name')} -> {match_remoto['nombre']})")
@@ -1819,6 +1836,7 @@ def sincronizar(remotos):
                 else:
                     cambios.append(f"ofertas_tiendas ({_new_n} tiendas actualizadas)")
                 update_data["meta_data"].append({"key": "ofertas_tiendas", "value": ofertas_json})
+                update_data["meta_data"].append({"key": "tiendas_ofertas", "value": _tiendas_ofertas_str(ofertas_estables)})
                 update_data["meta_data"].append({"key": "num_tiendas", "value": str(_new_n)})
             
             if cambios:
@@ -1901,6 +1919,7 @@ def sincronizar(remotos):
                 {"key": "enviado_desde", "value": p['enviado_desde']},
                 {"key": "enviado_desde_tg", "value": p['enviado_desde_tg']},
                 {"key": "ofertas_tiendas", "value": p.get('ofertas_tiendas_json', '[]')},
+                {"key": "tiendas_ofertas", "value": p.get('tiendas_ofertas', '')},
                 {"key": "num_tiendas", "value": str(len(_ofertas_p))}
             ]
         }

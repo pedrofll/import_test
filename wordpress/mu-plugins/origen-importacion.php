@@ -42,6 +42,7 @@ function odm_meta_query_tienda($st) {
     return array(
         'relation' => 'OR',
         array('key' => 'fuente', 'value' => $st, 'compare' => '='),
+        array('key' => 'tiendas_ofertas', 'value' => '|' . $st . '|', 'compare' => 'LIKE'),
         array('key' => 'ofertas_tiendas', 'value' => '"tienda":"' . $st . '"', 'compare' => 'LIKE'),
     );
 }

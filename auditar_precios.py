@@ -228,7 +228,7 @@ def cargar_productos():
                     fuente = str(o.get("tienda", "")).strip()
                     if SOLO and fuente.lower() not in SOLO:
                         continue
-                    url = o.get("url_limpia") or o.get("url_importada") or ""
+                    url = o.get("url_limpia") or o.get("enlace_importado") or o.get("url_importada") or ""
                     try:
                         pw = float(str(o.get("precio") or 0).replace(",", "."))
                     except ValueError:
