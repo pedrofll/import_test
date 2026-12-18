@@ -161,7 +161,7 @@ def buscar(palabra: str, pagina: int = 1, franja=None):
 from nombres import quitar_5g
 
 _RE_MARCA = re.compile(r"(?<![A-Za-z0-9])(xiaomi|redmi|poco|realme|samsung|galaxy|honor|oppo|oneplus|motorola|moto|"
-                       r"nothing|vivo|iqoo|google|pixel|huawei|nubia|zte)(?![A-Za-z0-9])", re.I)
+                       r"nothing|vivo|iqoo|google|pixel|huawei)(?![A-Za-z0-9])", re.I)
 _PARAR = {"versión", "version", "global", "europea", "europeo", "eu", "ue", "eea", "smartphone", "teléfono", "telefono",
           "móvil", "movil", "celular", "inteligente", "con", "de", "del", "para", "original", "nuevo", "nueva", "oficial",
           "memoria", "ram", "pantalla", "batería", "bateria", "cámara", "camara", "android", "dual", "sim", "nfc", "ia",
@@ -260,7 +260,6 @@ def limpiar_titulo(t: str):
     """Devuelve (nombre, ram, capacidad) con el nombre ya normalizado (sin 5G, sin Xiaomi delante de Redmi/Poco)."""
     ram, rom = memoria_capacidad(t)
     nombre = quitar_5g(_titulo_caso(titulo_modelo(t)))
-    nombre = re.sub(r"^ZTE\s+(?=Nubia\b)", "", nombre, flags=re.I)
     nombre = re.sub(r"\bPro Plus\b", "Pro+", nombre, flags=re.I)   # una sola forma: "Pro+"
     nombre = re.sub(r"\bGT(\d)", r"GT \1", nombre)                 # "GT7 Pro" -> "GT 7 Pro"
     if nombre and re.search(r"\b4G\b", t or "", re.I) and not re.search(r"\b5G\b", t or "", re.I) and not re.search(r"\b4G\b", nombre, re.I):
@@ -405,7 +404,7 @@ def filtrar(vistos):
             descarta("excluido a mano (precio no cuadra con la ficha)")
             continue
         nombre, ram, cap = limpiar_titulo(titulo)
-        if not nombre or not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy|nubia)", nombre):
+        if not nombre or not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy)", nombre):
             descarta("marca no reconocida")
             continue
         if len(nombre.split()) < 2:
@@ -474,7 +473,7 @@ def filtrar_sin_ram(vistos):
         nombre, ram, cap = limpiar_titulo(titulo)
         if ram and cap:
             continue
-        if not nombre or (not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy|nubia)", nombre)):
+        if not nombre or (not _RE_MARCA.search(nombre) and not re.match(r"(?i)(redmi|poco|galaxy)", nombre)):
             continue
         if len(nombre.split()) < 2:
             continue
